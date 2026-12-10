@@ -28,6 +28,12 @@ describe("buildInvocation", () => {
     expect(lastMessageFile).toBeUndefined();
   });
 
+  it("starts the judge without the user's settings, but a review with them", () => {
+    const judge = buildInvocation("claude", "p", "/w", undefined, "low", "judge").args;
+    expect(judge.slice(judge.indexOf("--setting-sources"))).toEqual(["--setting-sources", ""]);
+    expect(buildInvocation("claude", "p", "/w").args).not.toContain("--setting-sources");
+  });
+
   it("runs codex in a read-only sandbox without MCP servers, in the work folder", () => {
     const { args, lastMessageFile } = buildInvocation("codex", "review", "/w");
     expect(args.slice(0, 3)).toEqual(["exec", "--sandbox", "read-only"]);

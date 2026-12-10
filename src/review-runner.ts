@@ -32,6 +32,14 @@ export class RunFailure extends Error {
   }
 }
 
+/** A failure that is likely to pass when the same step runs again (a network blip, GitLab not caught up yet). */
+export class RetryableFailure extends RunFailure {
+  constructor(message: string) {
+    super(message);
+    this.name = "RetryableFailure";
+  }
+}
+
 /** How hard the CLI thinks, lowest first; `review.effort` picks one. */
 export const REVIEW_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
@@ -85,6 +93,8 @@ export function buildInvocation(
         "--permission-mode",
         "dontAsk",
         "--strict-mcp-config",
+        // The judge reads only its prompt: skipping the user's settings (plugins, hooks) halves its start-up.
+        ...(mode === "judge" ? ["--setting-sources", ""] : []),
       ],
     };
   }
