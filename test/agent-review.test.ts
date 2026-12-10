@@ -764,6 +764,95 @@ describe("runAgentReview", () => {
     expect(failed).not.toContain("Add thing");
   });
 
+  describe("transient failures", () => {
+    const fast = { retryDelaysMs: [0, 0] };
+    const cloneFailing =
+      (h: ReturnType<typeof harness>, failures: number, stderr: string): Exec =>
+      (file, args, options) => {
+        if (file === "git" && args.includes("clone") && failures-- > 0) {
+          return Promise.reject(Object.assign(new Error("x"), { code: 128, stderr }));
+        }
+        return h.deps.exec(file, args, options);
+      };
+    const clones = (h: ReturnType<typeof harness>): number =>
+      h.calls.filter((call) => call.args.includes("clone")).length;
+
+    it("clones again after a dropped connection and reviews the MR", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const exec = cloneFailing(h, 1, "fatal: early EOF");
+      await runAgentReview({ ...h.deps, ...fast, exec }, queued);
+      expect(h.db.getAgentReview(queued.id)?.status).toBe("ready");
+      expect(clones(h)).toBe(1);
+    });
+
+    it("does not retry a refused SSH key", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const exec = cloneFailing(h, 5, "git@host: Permission denied (publickey).");
+      await runAgentReview({ ...h.deps, ...fast, exec }, queued);
+      expect(h.db.getAgentReview(queued.id)).toMatchObject({
+        status: "failed",
+        detail:
+          "checkout of the source branch failed (SSH access to GitLab was refused (see madhani-dev-setup))",
+      });
+    });
+
+    it("gives up on a clone that keeps failing after the retries", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const exec = cloneFailing(h, 99, "fatal: early EOF");
+      await runAgentReview({ ...h.deps, ...fast, exec }, queued);
+      expect(h.db.getAgentReview(queued.id)?.status).toBe("failed");
+    });
+
+    it("reads the MR again when GitLab is unreachable or has no diff version for the head yet", async () => {
+      for (const flaky of ["graphql", "versions"] as const) {
+        const h = harness();
+        const queued = h.queue();
+        let failed = false;
+        const trip = <T>(real: () => Promise<T>, fail: () => Promise<T>): Promise<T> => {
+          if (failed) return real();
+          failed = true;
+          return fail();
+        };
+        const deps: ReviewDeps = {
+          ...h.deps,
+          ...fast,
+          graphql: (query, variables) =>
+            flaky === "graphql"
+              ? trip(
+                  () => h.deps.graphql(query, variables),
+                  () => Promise.reject(new FetchFailure("gitlab-unreachable", "timed out")),
+                )
+              : h.deps.graphql(query, variables),
+          rest: (path) =>
+            flaky === "versions" && path.endsWith("/versions?per_page=100")
+              ? trip(
+                  () => h.deps.rest(path),
+                  () => Promise.resolve([]),
+                )
+              : h.deps.rest(path),
+        };
+        await runAgentReview(deps, queued);
+        expect(h.db.getAgentReview(queued.id)?.status).toBe("ready");
+      }
+    });
+
+    it("does not retry a GitLab refusal", async () => {
+      const h = harness();
+      const queued = h.queue();
+      let calls = 0;
+      const graphql: GraphqlRunner = () => {
+        calls++;
+        return Promise.reject(new FetchFailure("gitlab-auth", "no", 401));
+      };
+      await runAgentReview({ ...h.deps, ...fast, graphql }, queued);
+      expect(calls).toBe(1);
+      expect(h.db.getAgentReview(queued.id)?.status).toBe("failed");
+    });
+  });
+
   it("runs codex with the skill text pasted in when model.cli picks it", async () => {
     const home = tempDir();
     const dir = join(home, ".claude/plugins/cache/m/madhani/1.0.0/skills/madhani-code-review");

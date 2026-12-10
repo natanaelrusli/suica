@@ -31,7 +31,8 @@ import { execFailure } from "./exec.ts";
 import { DEFAULT_ALERTS } from "./alerts.ts";
 import type { AlertName, AlertTemplates } from "./alerts.ts";
 import { clean, renderAlert } from "./format.ts";
-import { descriptionSha, fetchCurrentUsername } from "./gitlab.ts";
+import { descriptionSha, fetchCurrentUsername, FetchFailure } from "./gitlab.ts";
+import { retryTransient } from "./retry.ts";
 import {
   assertReviewCoverage,
   loadReviewInput,
@@ -51,6 +52,7 @@ import {
   describeCodexEvent,
   parseClaudeOutput,
   parseCodexOutput,
+  RetryableFailure,
   RunFailure,
 } from "./review-runner.ts";
 import type { InvocationMode, ReviewEffort, RunResult } from "./review-runner.ts";
@@ -290,6 +292,8 @@ export interface ReviewDeps {
   readonly signal?: AbortSignal;
   /** How often a run checks whether it was cancelled; CANCEL_CHECK_MS when absent. */
   readonly cancelCheckMs?: number;
+  /** Waits before each retry of a transient GitLab or git failure; RETRY_DELAYS_MS when absent. */
+  readonly retryDelaysMs?: readonly number[];
   /** Post with `review.post: auto`; without them a ready review always waits for the Owner. */
   readonly post?: PostRunner;
   readonly postJson?: PostJsonRunner;
@@ -498,8 +502,23 @@ export async function cloneSourceBranch(
     const reason = (failure.stderr ?? "").includes("Permission denied")
       ? "SSH access to GitLab was refused (see madhani-dev-setup)"
       : `code ${String(failure.code ?? "unknown")}`;
-    throw new RunFailure(`checkout of the source branch failed (${reason})`);
+    const message = `checkout of the source branch failed (${reason})`;
+    // A refused SSH key stays refused; anything else (a timeout, a dropped connection) may pass again.
+    throw (failure.stderr ?? "").includes("Permission denied")
+      ? new RunFailure(message)
+      : new RetryableFailure(message);
   }
+}
+
+/** GitLab being unreachable or failing on its side, or a step that marked itself retryable. */
+function isTransient(error: unknown): boolean {
+  if (error instanceof RetryableFailure) return true;
+  return (
+    error instanceof FetchFailure &&
+    (error.kind === "gitlab-unreachable" ||
+      error.httpStatus === 429 ||
+      (error.httpStatus ?? 0) >= 500)
+  );
 }
 
 /**
@@ -613,13 +632,27 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
           }),
         run,
       );
-    const { detail, reviewInput } = await stage("input", async () => {
-      const detail = await fetchMrDetail(deps.graphql, deps.rest, row.mrKey);
-      if (detail.draft) throw new Skip("the MR is a draft");
-      const reviewInput = await loadReviewInput(deps.rest, detail);
-      assertReviewCoverage(reviewInput);
-      return { detail, reviewInput };
-    });
+    // Everything the run needs from GitLab is read-only, so a transient failure just reads it again.
+    const retry = <T>(run: () => Promise<T>): Promise<T> =>
+      retryTransient(run, isTransient, {
+        delaysMs: deps.retryDelaysMs,
+        signal: deps.signal,
+        onRetry: (error, attempt) =>
+          log.warn("agent review step retried", {
+            id: row.id,
+            attempt,
+            reason: error instanceof Error ? error.name : "unknown",
+          }),
+      });
+    const { detail, reviewInput } = await stage("input", () =>
+      retry(async () => {
+        const detail = await fetchMrDetail(deps.graphql, deps.rest, row.mrKey);
+        if (detail.draft) throw new Skip("the MR is a draft");
+        const reviewInput = await loadReviewInput(deps.rest, detail);
+        assertReviewCoverage(reviewInput);
+        return { detail, reviewInput };
+      }),
+    );
     mrTitle = detail.title;
     store.transitionAgentReview(row.id, ["running"], "running", { mrTitle }, deps.now());
     const reviewDetail = reviewInput.detail;
@@ -639,8 +672,13 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
     const dir = mkdtempSync(join(tmpdir(), "suica-review-"));
     workDir = dir;
     store.appendAgentReviewActivity(row.id, deps.now(), "Cloning the source branch");
+    const repoDir = join(dir, "repo");
     const headSha = await stage("checkout", () =>
-      cloneSourceBranch(deps, reviewDetail, join(dir, "repo"), undefined, reviewInput.headSha),
+      retry(() => {
+        // A failed attempt may leave a half-cloned folder, which git refuses to clone into.
+        rmSync(repoDir, { recursive: true, force: true });
+        return cloneSourceBranch(deps, reviewDetail, repoDir, undefined, reviewInput.headSha);
+      }),
     );
     if (headSha !== reviewInput.headSha)
       throw new RunFailure("checked out commit does not match reviewed diff version");
