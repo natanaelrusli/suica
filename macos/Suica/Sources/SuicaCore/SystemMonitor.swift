@@ -106,15 +106,35 @@ public struct ProcessUsage: Identifiable, Equatable, Sendable {
     public var cpu: Double
     /// Resident memory in bytes.
     public var memory: UInt64
+    /// The bare executable name, as `ps -c` gives it (such as "launchd" or "Code Helper").
     public var name: String
+    public var uid: UInt32
+    public var parentPID: Int32
+    /// `ps`'s start time, such as "Fri Dec 4 19:18:57 2026". It never changes for a live process,
+    /// so it tells a reused PID apart from the process the page showed.
+    public var started: String
 
     public var id: Int32 { pid }
 
-    public init(pid: Int32, cpu: Double, memory: UInt64, name: String) {
+    /// What the page shows for the process.
+    public var displayName: String { name }
+
+    public init(
+        pid: Int32, cpu: Double, memory: UInt64, name: String, uid: UInt32 = 0, parentPID: Int32 = 0,
+        started: String = ""
+    ) {
         self.pid = pid
         self.cpu = cpu
         self.memory = memory
         self.name = name
+        self.uid = uid
+        self.parentPID = parentPID
+        self.started = started
+    }
+
+    /// True when `other` is this process: same PID, owner, start time and executable.
+    public func isSameProcess(as other: ProcessUsage) -> Bool {
+        pid == other.pid && uid == other.uid && started == other.started && name == other.name
     }
 }
 
@@ -208,18 +228,29 @@ public enum SystemMath {
         return (app + wiredPages + compressedPages) * pageSize
     }
 
-    /// Lines of `ps -Aceo pid=,pcpu=,rss=,comm=`: the PID, CPU %, resident KiB, then the name,
-    /// which may hold spaces. Lines that do not read so are skipped.
+    /// Lines of `ps -Aceo pid=,uid=,ppid=,pcpu=,rss=,lstart=,comm=` (under LC_ALL=C): the PID, owner,
+    /// parent, CPU %, resident KiB, the five-word start time, then the name, which may hold spaces.
+    /// Lines that do not read so are skipped.
     public static func parseProcesses(_ output: String) -> [ProcessUsage] {
         output.split(whereSeparator: \.isNewline).compactMap { line in
-            let fields = line.split(maxSplits: 3, whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count == 4, let pid = Int32(fields[0]), let cpu = Double(fields[1]),
-                let kibibytes = UInt64(fields[2])
+            let fields = line.split(maxSplits: 10, whereSeparator: { $0 == " " || $0 == "\t" })
+            guard fields.count == 11, let pid = Int32(fields[0]), let uid = UInt32(fields[1]),
+                let parent = Int32(fields[2]), let cpu = Double(fields[3]), let kibibytes = UInt64(fields[4])
             else { return nil }
-            let name = fields[3].trimmingCharacters(in: .whitespaces)
+            let name = fields[10].trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty else { return nil }
-            return ProcessUsage(pid: pid, cpu: cpu, memory: kibibytes * 1024, name: name)
+            return ProcessUsage(
+                pid: pid, cpu: cpu, memory: kibibytes * 1024, name: name, uid: uid, parentPID: parent,
+                started: fields[5..<10].joined(separator: " "))
         }
+    }
+
+    /// The start time `ps` gives, read as local time. Nil when it does not read so.
+    public static func startDate(_ started: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        return formatter.date(from: started)
     }
 
     /// The `count` processes using the most CPU or memory, the other figure breaking ties.
@@ -362,10 +393,21 @@ public enum SystemReader {
     /// Every process, other users' and root's too, which `ps` may read without extra permissions.
     static func processes() async -> [ProcessUsage] {
         let invocation = Invocation(
-            executable: "/bin/ps", arguments: ["-Aceo", "pid=,pcpu=,rss=,comm="],
+            executable: "/bin/ps", arguments: ["-Aceo", "pid=,uid=,ppid=,pcpu=,rss=,lstart=,comm="],
             environment: ["LC_ALL": "C", "PATH": "/usr/bin:/bin"], workingDirectory: "/", timeout: 5)
         guard let result = try? await ProcessRunner().run(invocation), result.exitCode == 0 else { return [] }
         return SystemMath.parseProcesses(String(decoding: result.stdout, as: UTF8.self))
+    }
+
+    /// The full command line of one process, read just before a signal is sent. Nil when `ps` fails or
+    /// the process is gone.
+    static func commandLine(of pid: Int32) async -> String? {
+        let invocation = Invocation(
+            executable: "/bin/ps", arguments: ["-ww", "-o", "command=", "-p", String(pid)],
+            environment: ["LC_ALL": "C", "PATH": "/usr/bin:/bin"], workingDirectory: "/", timeout: 5)
+        guard let result = try? await ProcessRunner().run(invocation), result.exitCode == 0 else { return nil }
+        let text = String(decoding: result.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 }
 
@@ -398,15 +440,27 @@ public final class SystemModel {
     public var processOrder: ProcessOrder = .cpu
 
     @ObservationIgnored private let read: @Sendable () async -> SystemReadout
+    @ObservationIgnored private let stopper: ProcessStopper
     @ObservationIgnored private var nextId = 0
 
-    public init(read: @escaping @Sendable () async -> SystemReadout = { await SystemReader.read() }) {
+    public init(
+        read: @escaping @Sendable () async -> SystemReadout = { await SystemReader.read() },
+        stopper: ProcessStopper? = nil
+    ) {
         self.read = read
+        self.stopper = stopper ?? ProcessStopper(lookup: { await SystemReader.processes() })
     }
 
     public var topProcesses: [ProcessUsage] { SystemMath.top(latest?.processes ?? [], by: processOrder) }
 
     public func sample() async { apply(await read()) }
+
+    /// Signals `process` (SIGTERM, or SIGKILL when `force`), then samples again so the page shows the result.
+    public func stop(_ process: ProcessUsage, force: Bool) async -> ProcessStopOutcome {
+        let outcome = await stopper.stop(process, force: force)
+        await sample()
+        return outcome
+    }
 
     /// Samples until cancelled; the page runs it only while it is on screen.
     public func runSampleLoop(every interval: Duration) async {

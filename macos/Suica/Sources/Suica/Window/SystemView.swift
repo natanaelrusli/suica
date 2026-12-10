@@ -9,6 +9,13 @@ struct SystemView: View {
     @State private var wide = false
     /// False while the window is minimized, hidden or covered: nothing is sampled then.
     @State private var windowVisible = true
+    // Dialogs live on the page, not the rows: the rows are rebuilt every two seconds.
+    @State private var candidate: ProcessUsage?
+    @State private var confirmingQuit = false
+    @State private var forceCandidate: ProcessUsage?
+    @State private var confirmingForce = false
+    @State private var stopping = false
+    @State private var stopMessage: String?
     @Environment(\.metrics) private var metrics
 
     var body: some View {
@@ -31,6 +38,24 @@ struct SystemView: View {
         .task(id: windowVisible) {
             guard windowVisible else { return }
             await model.runSampleLoop(every: .seconds(2))
+        }
+        .confirmationDialog(
+            candidate.map { Copy.quitTitle($0.displayName) } ?? "", isPresented: $confirmingQuit,
+            titleVisibility: .visible, presenting: candidate
+        ) { process in
+            Button(Copy.quitProcess, role: .destructive) { Task { await stop(process, force: false) } }
+            Button(Copy.confirmCancel, role: .cancel) {}
+        } message: { process in
+            Text(Copy.quitMessage(process))
+        }
+        .confirmationDialog(
+            forceCandidate.map { Copy.forceQuitTitle($0.displayName) } ?? "", isPresented: $confirmingForce,
+            titleVisibility: .visible, presenting: forceCandidate
+        ) { process in
+            Button(Copy.forceQuitProcess, role: .destructive) { Task { await stop(process, force: true) } }
+            Button(Copy.confirmCancel, role: .cancel) {}
+        } message: { process in
+            Text(Copy.forceQuitMessage(process))
         }
     }
 
@@ -180,6 +205,8 @@ struct SystemView: View {
     /// animation alone took a quarter of a core.
     private var processesCard: some View {
         let processes = model.topProcesses
+        let everything = model.latest?.processes ?? []
+        let mine = everything.filter { $0.uid == getuid() }.count
         return Card(title: Copy.topProcesses, symbol: "list.number") {
             Picker(Copy.topProcesses, selection: $model.processOrder) {
                 Text(Copy.cpu).tag(ProcessOrder.cpu)
@@ -188,6 +215,11 @@ struct SystemView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            Text(Copy.processSummary(total: everything.count, mine: mine))
+                .font(.caption).foregroundStyle(.secondary)
+            if let stopMessage {
+                Text(stopMessage).font(.caption).foregroundStyle(.secondary)
+            }
             if processes.isEmpty {
                 Text(Copy.noProcesses).foregroundStyle(.tertiary)
             } else {
@@ -204,21 +236,53 @@ struct SystemView: View {
                     .foregroundStyle(.secondary)
                     Divider()
                     ForEach(processes) { process in
+                        let refusal = ProcessStopper.refusal(for: process, among: everything)
                         GridRow {
-                            Text(process.name)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .help(process.name)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(process.displayName)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(Self.processCaption(process))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Text(String(process.pid)).foregroundStyle(.secondary)
                             Text(Copy.processCPU(process.cpu))
                             Text(Copy.memoryBytes(process.memory))
+                            // Disabled rather than hidden, so the tooltip says why it cannot be stopped.
+                            Button(Copy.quitProcess, systemImage: "xmark.circle") {
+                                candidate = process
+                                confirmingQuit = true
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .disabled(refusal != nil || stopping)
+                            .help(refusal.map(Copy.processRefusal) ?? Copy.quitHelp(process))
+                            .accessibilityLabel(Copy.quitNamed(process.displayName))
                         }
                         .font(.callout.monospacedDigit())
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
+        }
+    }
+
+    private static func processCaption(_ process: ProcessUsage) -> String {
+        let owner = process.uid == getuid() ? Copy.processOwnerYou : Copy.processOwnerOther
+        guard let date = SystemMath.startDate(process.started) else { return owner }
+        return "\(owner) · \(Copy.processStarted(date))"
+    }
+
+    /// Quits or force-quits the chosen process, then offers the force quit if SIGTERM did not work.
+    private func stop(_ process: ProcessUsage, force: Bool) async {
+        stopping = true
+        let outcome = await model.stop(process, force: force)
+        stopping = false
+        stopMessage = Copy.processStopped(outcome, name: process.displayName)
+        if outcome == .stillRunning, !force {
+            forceCandidate = process
+            confirmingForce = true
         }
     }
 

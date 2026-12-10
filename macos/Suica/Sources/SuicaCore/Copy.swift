@@ -1167,6 +1167,49 @@ public enum Copy {
     public static let lastTwoMinutes = "Last 2 minutes"
     public static let measuring = "Measuring…"
     public static let noProcesses = "Could not list the processes."
+    public static let processOwnerYou = "You"
+    public static let processOwnerOther = "Other user"
+    public static let quitProcess = "Quit process"
+    public static let forceQuitProcess = "Force quit"
+    public static func processSummary(total: Int, mine: Int) -> String {
+        "\(total.formatted()) processes, \(mine.formatted()) yours"
+    }
+    /// The start time under a process's name, such as "Started Dec 4, 2026 at 7:18 PM".
+    public static func processStarted(_ date: Date) -> String {
+        "Started " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+    public static func quitTitle(_ name: String) -> String { "Quit \(name)?" }
+    public static func quitMessage(_ process: ProcessUsage) -> String {
+        "PID \(process.pid). Suica sends SIGTERM so the process can save and shut down cleanly."
+    }
+    public static func forceQuitTitle(_ name: String) -> String { "Force quit \(name)?" }
+    public static func forceQuitMessage(_ process: ProcessUsage) -> String {
+        "PID \(process.pid) did not quit after SIGTERM. Force quit sends SIGKILL, and unsaved work in it is lost."
+    }
+    public static func quitHelp(_ process: ProcessUsage) -> String { "Send SIGTERM to PID \(process.pid)" }
+    /// The button's name for VoiceOver, since the buttons on the page look alike.
+    public static func quitNamed(_ name: String) -> String { "Quit \(name)" }
+    public static func processRefusal(_ refusal: ProcessRefusal) -> String {
+        switch refusal {
+        case .system: "A system process. Suica never stops it."
+        case .otherUser: "Owned by another user."
+        case .session: "Stopping it would end your session."
+        case .suica: "Suica, its agent, or a process it started."
+        case .unknown: "Its command line could not be read, so Suica will not stop it."
+        }
+    }
+    public static func processStopped(_ outcome: ProcessStopOutcome, name: String) -> String {
+        switch outcome {
+        case .refused(let refusal): processRefusal(refusal)
+        case .changed: "\(name) was replaced by another process. Nothing was stopped."
+        case .gone: "\(name) had already exited."
+        case .denied: "macOS did not let Suica stop \(name)."
+        case .stillRunning: "\(name) is still running after SIGTERM."
+        case .stopped: "Stopped \(name)."
+        case .unconfirmed: "Sent the signal to \(name), but could not read the process list to confirm it."
+        case .failed(let code): "Could not stop \(name) (error \(code))."
+        }
+    }
     public static let chartTime = "Time"
     public static let chartUsage = "Usage"
     /// 0.423 → "42%".
