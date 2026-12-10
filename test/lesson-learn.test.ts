@@ -295,6 +295,39 @@ describe("applying an answer", () => {
   });
 });
 
+describe("a partly bad answer", () => {
+  it("keeps the findings that stand on their own and holds back the rest", async () => {
+    const h = harness();
+    const rows = add(h.db, occurrence("a"), occurrence("b"), occurrence("c"));
+    const ids = rows.map((each) => each.id);
+    h.answer = () =>
+      fenced({
+        findings: [
+          newLesson(ids[0] ?? 0),
+          { ...newLesson(ids[1] ?? 0), title: "x".repeat(81) },
+          { occurrence: ids[2], lesson: 999 },
+        ],
+      });
+    await createLessonLearner(h.deps).tick();
+    expect(h.db.lessons.occurrenceBySource("a")?.lessonId).not.toBeNull();
+    for (const key of ["b", "c"]) {
+      expect(h.db.lessons.occurrenceBySource(key)).toMatchObject({
+        lessonId: null,
+        failures: 1,
+        retryAt: NOW + HOUR,
+      });
+    }
+  });
+
+  it("learns nothing from an answer without a single good finding", async () => {
+    const h = harness();
+    add(h.db, occurrence("a"));
+    h.answer = () => "no json here";
+    await createLessonLearner(h.deps).tick();
+    expect(h.db.lessons.occurrenceBySource("a")).toMatchObject({ lessonId: null, failures: 1 });
+  });
+});
+
 describe("the lesson learner", () => {
   it("exports the vault after a batch is learned, when a vault path is set", async () => {
     const vault = mkdtempSync(join(tmpdir(), "suica-learn-vault-"));
