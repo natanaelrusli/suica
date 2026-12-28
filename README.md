@@ -2,7 +2,7 @@
 
 A personal background agent for macOS that polls GitLab on `repo.madhani.one` and shows a notification when someone requests your review (flow A) and when someone reviews or comments on your own merge requests (flow D). Vocabulary: [CONTEXT.md](CONTEXT.md). Design: [spec](docs/superpowers/specs/2026-10-14-mr-review-assistant-design.md). Plan 1 (alerts), Plan 2 (Teams chats) and Agent Review (see below) are implemented.
 
-It only reads from GitLab, apart from posting an Agent Review as you and approving an MR you approve with one click (or automatically, with `review.approve`) and resolving your own threads on it. With Teams enabled it also chats colleagues as you, from fixed templates, introducing itself by name.
+It only reads from GitLab, apart from posting an Agent Review as you and approving an MR you approve with one click (or automatically, with `review.approve`, which also takes back an approval the agent gave when a re-review finds a serious problem) and resolving your own threads on it. With Teams enabled it also chats colleagues as you, from fixed templates, introducing itself by name.
 
 It comes as two apps, each installed on its own from this repository:
 

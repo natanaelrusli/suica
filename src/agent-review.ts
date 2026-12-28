@@ -63,7 +63,7 @@ import {
 } from "./review-runner.ts";
 import type { InvocationMode, ReviewEffort, RunResult } from "./review-runner.ts";
 import {
-  approvalStands,
+  agentApprovalStands,
   approvedByHand,
   approveMergeRequest,
   fetchMrDetail,
@@ -1508,8 +1508,7 @@ async function approveAfterPost(
   }
   const stands =
     outcome === "failed" &&
-    deps.store.agentApprovedKeys().has(row.mrKey) &&
-    (await approvalStands(deps, row.mrKey));
+    (await agentApprovalStands(deps, row.mrKey, deps.store.agentApprovalTimes(row.mrKey)));
   deps.log.info("agent review approval", { id: row.id, mr_key: row.mrKey, outcome, stands });
   const approved = outcome === "approved" || stands;
   const note =

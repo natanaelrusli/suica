@@ -945,29 +945,59 @@ const approvalsSchema = z.object({
   ),
 });
 
-async function fetchApprovals(
-  rest: RestRunner,
+/**
+ * The agent records its approval once GitLab has it and the threads are resolved: 0.4 to 17 seconds
+ * after GitLab's `approved_at` in 120 approvals. The other side allows for clocks that differ.
+ */
+const RECORDED_WITHIN_MS = 60_000;
+const CLOCK_SKEW_MS = 10_000;
+
+/**
+ * Whose approval the MR has now, of the two that approve as the Owner. GitLab shows both alike, so
+ * only one given just before a time in `recordedAt` (`Store.agentApprovalTimes`) is the agent's.
+ */
+async function standingApproval(
+  deps: { readonly rest: RestRunner; readonly log: Logger },
   key: string,
-): Promise<z.infer<typeof approvalsSchema>> {
+  recordedAt: readonly number[],
+): Promise<"none" | "agent" | "owner"> {
   const parts = parseMrKey(key);
   if (parts === undefined) throw new Error("bad MR key");
-  return approvalsSchema.parse(
-    await rest(
+  const approvals = approvalsSchema.parse(
+    await deps.rest(
       `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`,
     ),
   );
+  if (!approvals.user_has_approved) return "none";
+  const me = await fetchCurrentUsername(deps.rest);
+  const mine = approvals.approved_by.find((each) => each.user.username === me);
+  const approvedAt = Date.parse(mine?.approved_at ?? "");
+  if (
+    recordedAt.some(
+      (at) => approvedAt >= at - RECORDED_WITHIN_MS && approvedAt <= at + CLOCK_SKEW_MS,
+    )
+  ) {
+    return "agent";
+  }
+  deps.log.info("approval counts as the owner's", {
+    mr_key: key,
+    approved_at: mine?.approved_at ?? null,
+  });
+  return "owner";
 }
 
 /**
- * True when the MR has the Owner's approval now: GitLab refuses to approve twice with the same
- * answer as any other refusal. False when it cannot be read. Never throws.
+ * True when the approval the agent gave the MR earlier is there now: GitLab refuses to approve twice
+ * with the same answer as any other refusal. False when it cannot be read. Never throws.
  */
-export async function approvalStands(
+export async function agentApprovalStands(
   deps: { readonly rest: RestRunner; readonly log: Logger },
   key: string,
+  recordedAt: readonly number[],
 ): Promise<boolean> {
+  if (recordedAt.length === 0) return false;
   try {
-    return (await fetchApprovals(deps.rest, key)).user_has_approved;
+    return (await standingApproval(deps, key, recordedAt)) === "agent";
   } catch (error) {
     deps.log.warn("approval not read", {
       mr_key: key,
@@ -977,20 +1007,12 @@ export async function approvalStands(
   }
 }
 
-/**
- * The agent records its approval once GitLab has it and the threads are resolved: 0.4 to 17 seconds
- * after GitLab's `approved_at` in 120 approvals. The other side allows for clocks that differ.
- */
-const RECORDED_WITHIN_MS = 60_000;
-const CLOCK_SKEW_MS = 10_000;
-
 /** `kept`: there is no approval, or it is not known to be the agent's. */
 export type WithdrawOutcome = "withdrawn" | "kept" | "failed";
 
 /**
- * Takes back the approval the agent gave as the Owner. GitLab shows both as the Owner's, so only one
- * given just before a time in `recordedAt` (`Store.agentApprovalTimes`) is the agent's; any other
- * stays. `withdrawn` only when GitLab shows the approval gone. Never throws.
+ * Takes back the approval the agent gave as the Owner; the Owner's own stays. `withdrawn` only when
+ * GitLab shows the approval gone. Never throws.
  */
 export async function withdrawApproval(
   deps: { readonly rest: RestRunner; readonly post: PostRunner; readonly log: Logger },
@@ -1007,15 +1029,7 @@ export async function withdrawApproval(
     });
   };
   try {
-    const before = await fetchApprovals(deps.rest, key);
-    if (!before.user_has_approved) return "kept";
-    const me = await fetchCurrentUsername(deps.rest);
-    const mine = before.approved_by.find((each) => each.user.username === me);
-    const approvedAt = Date.parse(mine?.approved_at ?? "");
-    const byAgent = recordedAt.some(
-      (at) => approvedAt >= at - RECORDED_WITHIN_MS && approvedAt <= at + CLOCK_SKEW_MS,
-    );
-    if (!byAgent) return "kept";
+    if ((await standingApproval(deps, key, recordedAt)) !== "agent") return "kept";
   } catch (error) {
     failed("read", error);
     return "failed";
@@ -1030,7 +1044,7 @@ export async function withdrawApproval(
     failed("unapprove", error);
   }
   try {
-    return (await fetchApprovals(deps.rest, key)).user_has_approved ? "failed" : "withdrawn";
+    return (await standingApproval(deps, key, recordedAt)) === "agent" ? "failed" : "withdrawn";
   } catch (error) {
     failed("verify", error);
     return "failed";

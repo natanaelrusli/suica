@@ -2467,10 +2467,11 @@ describe("postAgentReview and discardAgentReview", () => {
     });
 
     it.each([
-      ["the agent's earlier approval stands", true, true, true],
-      ["the agent's earlier approval was taken back", true, false, false],
-      ["the approval is the Owner's own", false, true, false],
-    ])("when GitLab refuses to approve and %s", async (_, byAgent, stands, approved) => {
+      ["the agent's earlier approval stands", true, NOW - 5_000, true],
+      ["the agent's earlier approval was taken back", true, null, false],
+      ["the Owner approved by hand after that", true, NOW + 3_600_000, false],
+      ["only the Owner ever approved", false, NOW - 5_000, false],
+    ])("when GitLab refuses to approve and %s", async (_, byAgent, givenAt, approved) => {
       const { h, id } = await readyWith(CLEAN_REREVIEW, true);
       if (byAgent) {
         const before = h.db.rereviewBase("g/p!7", id)?.id ?? 0;
@@ -2480,7 +2481,13 @@ describe("postAgentReview and discardAgentReview", () => {
       const { deps } = approvingDeps(h, { refuse: true, gitlab });
       const rest = (path: string) =>
         path === "projects/g%2Fp/merge_requests/7/approvals"
-          ? Promise.resolve({ user_has_approved: stands, approved_by: [] })
+          ? Promise.resolve({
+              user_has_approved: givenAt !== null,
+              approved_by:
+                givenAt === null
+                  ? []
+                  : [{ approved_at: new Date(givenAt).toISOString(), user: { username: "me" } }],
+            })
           : deps.rest(path);
       expect(await postAgentReview({ ...deps, rest }, id)).toBe("posted");
       expect(h.db.getAgentReview(id)).toMatchObject({
