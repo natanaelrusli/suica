@@ -1337,6 +1337,33 @@ public enum Copy {
         case .onBattery: "On battery"
         }
     }
+    public static func batteryHealth(_ health: BatteryHealth) -> String {
+        let verdict =
+            switch health.level {
+            case .good: "Health normal"
+            case .attention, .failing: "Service recommended"
+            case .unknown: "Health unknown"
+            }
+        return [
+            verdict, health.maximumCapacity.map { "\(percent($0)) of original capacity" },
+            health.cycles.map { $0 == 1 ? "1 cycle" : "\($0) cycles" },
+        ].compactMap(\.self).joined(separator: " · ")
+    }
+    public static func driveHealth(_ health: DriveHealth) -> String {
+        let verdict =
+            switch health.level {
+            case .good: "SSD healthy"
+            case .attention: "SSD needs attention: back up your data"
+            case .failing: "SSD is failing: back up your data now"
+            case .unknown: "SSD health unknown"
+            }
+        let errors = health.mediaErrors ?? 0
+        return [
+            verdict, health.lifeUsed.map { "\(percent($0)) of rated life used" },
+            health.bytesWritten.map { "\(diskBytes($0)) written" }, health.celsius.map { "\($0) °C" },
+            errors > 0 ? (errors == 1 ? "1 media error" : "\(errors) media errors") : nil,
+        ].compactMap(\.self).joined(separator: " · ")
+    }
     public static func timeLeft(_ minutes: Int) -> String { "\(Copy.minutes(minutes)) left" }
     public static func thermalState(_ level: ThermalLevel) -> String {
         switch level {

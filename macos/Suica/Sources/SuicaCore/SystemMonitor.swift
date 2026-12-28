@@ -432,6 +432,7 @@ public final class SystemModel {
     public static let historyLength = 60
 
     public private(set) var latest: SystemReadout?
+    public private(set) var health: HardwareHealth?
     /// Nil until there are two samples to compare.
     public private(set) var cpuUsage: Double?
     public private(set) var downloadRate: Double?
@@ -440,20 +441,29 @@ public final class SystemModel {
     public var processOrder: ProcessOrder = .cpu
 
     @ObservationIgnored private let read: @Sendable () async -> SystemReadout
+    @ObservationIgnored private let readHealth: @Sendable () async -> HardwareHealth
     @ObservationIgnored private let stopper: ProcessStopper
     @ObservationIgnored private var nextId = 0
 
     public init(
         read: @escaping @Sendable () async -> SystemReadout = { await SystemReader.read() },
+        readHealth: @escaping @Sendable () async -> HardwareHealth = { await SystemReader.readHealth() },
         stopper: ProcessStopper? = nil
     ) {
         self.read = read
+        self.readHealth = readHealth
         self.stopper = stopper ?? ProcessStopper(lookup: { await SystemReader.processes() })
     }
 
     public var topProcesses: [ProcessUsage] { SystemMath.top(latest?.processes ?? [], by: processOrder) }
 
     public func sample() async { apply(await read()) }
+
+    /// A part that could not be read keeps its last figures.
+    public func loadHealth() async {
+        let next = await readHealth()
+        health = HardwareHealth(battery: next.battery ?? health?.battery, drive: next.drive ?? health?.drive)
+    }
 
     /// Signals `process` (SIGTERM, or SIGKILL when `force`), then samples again so the page shows the result.
     public func stop(_ process: ProcessUsage, force: Bool) async -> ProcessStopOutcome {

@@ -39,6 +39,10 @@ struct SystemView: View {
             guard windowVisible else { return }
             await model.runSampleLoop(every: .seconds(2))
         }
+        .task(id: windowVisible) {
+            guard windowVisible else { return }
+            await model.loadHealth()
+        }
         .confirmationDialog(
             candidate.map { Copy.quitTitle($0.displayName) } ?? "", isPresented: $confirmingQuit,
             titleVisibility: .visible, presenting: candidate
@@ -175,6 +179,7 @@ struct SystemView: View {
             } else {
                 Text(Copy.noData).foregroundStyle(.tertiary)
             }
+            if let drive = model.health?.drive { healthLine(Copy.driveHealth(drive), level: drive.level) }
         }
     }
 
@@ -185,7 +190,16 @@ struct SystemView: View {
             if let minutes = battery.minutesLeft {
                 Text(Copy.timeLeft(minutes)).font(.caption).foregroundStyle(.secondary)
             }
+            if let health = model.health?.battery { healthLine(Copy.batteryHealth(health), level: health.level) }
         }
+    }
+
+    private func healthLine(_ text: String, level: HealthLevel) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            StatusDot(color: Self.color(level), active: level == .attention || level == .failing)
+            Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func thermalCard(_ readout: SystemReadout) -> some View {
@@ -294,6 +308,15 @@ struct SystemView: View {
         case .warning: .orange
         case .critical: .red
         case .normal, nil: normal
+        }
+    }
+
+    private static func color(_ health: HealthLevel) -> Color {
+        switch health {
+        case .good: .green
+        case .attention: .orange
+        case .failing: .red
+        case .unknown: .gray
         }
     }
 
