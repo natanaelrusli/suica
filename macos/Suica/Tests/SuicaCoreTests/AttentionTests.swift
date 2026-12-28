@@ -134,6 +134,17 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
     #expect(await status(state(teams: teams), polling: true) == .polling)
 }
 
+@Test func theCardOpensOnTheTabTheNotchTalksAbout() {
+    #expect(NotchStatus.waiting([asks]).tab == .agents)
+    #expect(NotchStatus.finished(run("r", at: 1)).tab == .agents)
+    #expect(NotchStatus.reviewing([]).tab == .mergeRequests)
+    #expect(NotchStatus.fixing([]).tab == .mergeRequests)
+    // Nothing of a tab's own: the card keeps the tab it had.
+    for status in [NotchStatus.recording(isSilent: false), .unreachable("x"), .paused, .polling, .needsYou, .idle] {
+        #expect(status.tab == nil)
+    }
+}
+
 @MainActor @Test func aPollShowsWhileItRunsAndAtLeastForAMoment() async {
     let menu = MenuModel(client: FakeAgent(current: nil), showPollFor: .milliseconds(40))
     menu.pollChanged(running: false)

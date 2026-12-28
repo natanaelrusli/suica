@@ -24,7 +24,15 @@ The most pressing thing wins; `NotchStatus` in `SuicaCore` decides.
 
 - The right side shows, in this order: a speech bubble with how many messages and agents need the Owner, a spinner during a review or fix, a Claude limit from 80% used, or turning arrows while polling.
 - With words, the sides widen; they never open downwards. A long title is cut off with an ellipsis, and the card has it whole. The bare icons for reviewing, polling, paused and waiting messages stay narrow.
-- The card shows **Polling** or **Paused**, an error if there is one, up to three waiting agents with what they ask, up to two running reviews with their latest step, up to two running fixes, up to two finished threads, the last two MRs the agent reviewed (`recentReviews` in `suica state`: ready or posted, one row per MR; a click opens it), Claude's limits, and buttons for **Messages**, **To review** (opens Merge requests), **Pause**/**Resume**, **Open** and Quit.
+- The card has three tabs (2026-12-28). Above them stay a running recording and an error; below them the buttons **Messages**, **To review** (opens Merge requests), **Pause**/**Resume** and **Open**. Beside the tabs stand **Polling** or **Paused** and Quit.
+
+  | Tab | Shows |
+  |---|---|
+  | **MR** | Up to two running reviews with their latest step, up to two running fixes, the last two MRs the agent reviewed (`recentReviews` in `suica state`: ready or posted, one row per MR; a click opens it) |
+  | **Agents**, with how many wait | Up to three waiting agents with what they ask, working ones up to four rows together (`suica office --json`, every 5 s while the tab is open; _my call_), up to two finished threads, Claude's limits |
+  | **System Resources** | CPU, memory, disk, battery, download and upload, every 2 s while the tab is open; a click opens the System page |
+
+- The card opens on the tab the notch talks about: Agents for a waiting or finished agent, MR for a review or fix; otherwise on the last tab used, MR at first (_my call_).
 - A click opens the card. Resting the pointer on the notch opens it too, except while the notch is bare or Suica only polls or reviews. The click stays (_my call_), since the menu bar icon is hidden and the panel must still lead somewhere.
 - The icons slide out of the notch when a poll starts and back in when it ends. A poll shows for at least 2 s, so it does not flash by, and for at most 2 minutes, in case the agent was killed in the middle of one (_my call_).
 - **Paused** and waiting messages stay on the notch between polls (_my call_): the menu bar icon that would show them is hidden. That icon stays hidden while the notch is bare, or the menu bar would jump at every poll (_my call_).

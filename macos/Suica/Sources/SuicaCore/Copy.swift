@@ -1569,6 +1569,15 @@ public enum Copy {
     public static func notchMessages(_ count: Int) -> String { "Messages · \(count)" }
     public static func notchToReview(_ count: Int) -> String { "To review · \(count)" }
     public static let notchPanel = "Suica notch panel"
+    public static func notchTab(_ tab: NotchTab) -> String {
+        switch tab {
+        case .mergeRequests: "MR"
+        case .agents: "Agents"
+        case .system: "System Resources"
+        }
+    }
+    public static let notchNoReviews = "No reviews yet"
+    public static let notchNoAgents = "No agent is working or waiting"
     /// Left of the notch, in a few letters: what goes on. The right side names the thread or MR.
     public static func notchWaitingShort(_ session: WaitingSession) -> String {
         session.kind == "question" ? "Has a question" : "Needs approval"

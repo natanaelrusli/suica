@@ -65,6 +65,108 @@ struct FinishedRow: View {
     }
 }
 
+/// A session whose agent is at work: its title, the project and what it does now. A click opens the Office page.
+struct WorkingRow: View {
+    let session: OfficeSession
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 8) {
+                Circle().fill(.green).frame(width: 7, height: 7).frame(width: 16, height: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.heading).fontWeight(.medium)
+                    Text("\(session.roomName) · \(session.bubble)").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Copy.openSection(WindowSection.office.title))
+    }
+}
+
+/// How hard this Mac works, read only while the tab is open. A click opens the System page.
+struct NotchSystem: View {
+    let open: () -> Void
+    @State private var model = SystemModel(read: { await SystemReader.read(withProcesses: false) })
+
+    var body: some View {
+        let readout = model.latest
+        let memory = readout?.memory
+        let disk = readout?.disk
+        Button(action: open) {
+            Grid(horizontalSpacing: 18, verticalSpacing: 12) {
+                GridRow {
+                    figure(
+                        Copy.cpu, "cpu", value: model.cpuUsage.map(Copy.percent), share: model.cpuUsage, color: .blue,
+                        detail: readout.map { Copy.cores($0.cores) })
+                    figure(
+                        Copy.memory, "memorychip", value: memory.map { Copy.memoryBytes($0.used) },
+                        share: memory.map { Double($0.used) / Double(max($0.total, 1)) }, color: .teal,
+                        detail: memory.map { Copy.usedOf(Copy.percent(Double($0.used) / Double(max($0.total, 1))), Copy.memoryBytes($0.total)) })
+                }
+                GridRow {
+                    figure(
+                        Copy.disk, "internaldrive", value: disk.map { Copy.diskBytes($0.used) },
+                        share: disk.map { Double($0.used) / Double(max($0.total, 1)) }, color: .indigo,
+                        detail: disk.map { Copy.free(Copy.diskBytes($0.available)) })
+                    if let battery = readout?.battery {
+                        // Full is good here, so its bar never turns orange or red.
+                        figure(
+                            Copy.battery, "battery.100percent", value: Copy.percent(battery.charge), share: battery.charge,
+                            color: .green, warns: false, detail: Copy.powerState(battery.state))
+                    }
+                }
+                GridRow {
+                    rate(Copy.download, "arrow.down", model.downloadRate)
+                    rate(Copy.upload, "arrow.up", model.uploadRate)
+                }
+            }
+            .font(.caption)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Copy.openSection(WindowSection.system.title))
+        .task {
+            // CPU and network need two samples; the second comes soon, so the card does not say "Measuring" for long.
+            await model.sample()
+            try? await Task.sleep(for: .milliseconds(500))
+            await model.runSampleLoop(every: .seconds(2))
+        }
+    }
+
+    private func figure(
+        _ title: String, _ symbol: String, value: String?, share: Double?, color: Color, warns: Bool = true,
+        detail: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            line(title, symbol, value)
+            UsageBar(
+                share: share ?? 0, color: warns ? SystemView.color(share.map(UsageLevel.init), normal: color) : color)
+            Text(detail ?? " ").font(.caption2).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func rate(_ title: String, _ symbol: String, _ rate: Double?) -> some View {
+        line(title, symbol, rate.map(Copy.rate)).accessibilityElement(children: .combine)
+    }
+
+    private func line(_ title: String, _ symbol: String, _ value: String?) -> some View {
+        HStack(spacing: 4) {
+            Label(title, systemImage: symbol)
+            Spacer(minLength: 4)
+            Text(value ?? Copy.measuring).monospacedDigit().foregroundStyle(value == nil ? .secondary : .primary)
+        }
+        .lineLimit(1)
+    }
+}
+
 /// An MR the agent reviewed; a click opens it in the window.
 struct ReviewedRow: View {
     let review: RecentReview

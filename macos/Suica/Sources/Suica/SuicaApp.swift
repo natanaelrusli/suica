@@ -459,7 +459,7 @@ struct SuicaApp: App {
         Task { @MainActor in
             NotchController.shared = NotchController(
                 state: notch, model: model, attention: attention, settings: appearance, navigator: navigator,
-                reviews: reviewsModel, meetings: meetingsModel)
+                reviews: reviewsModel, meetings: meetingsModel, office: OfficeModel(client: officeClient))
         }
     }
 

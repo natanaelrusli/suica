@@ -5,6 +5,8 @@ import SwiftUI
 /// What the panel's window, its view and the menu bar icon share.
 @MainActor @Observable final class NotchState {
     var expanded = false
+    /// The card's tab, kept while the app runs.
+    var tab = NotchTab.mergeRequests
     var notch = CGSize.zero
     /// True while the panel shows.
     var active = false
@@ -57,7 +59,7 @@ final class NotchController {
 
     init(
         state: NotchState, model: MenuModel, attention: AttentionModel, settings: AppearanceSettings,
-        navigator: Navigator, reviews: ReviewsModel, meetings: MeetingsModel
+        navigator: Navigator, reviews: ReviewsModel, meetings: MeetingsModel, office: OfficeModel
     ) {
         self.state = state
         self.model = model
@@ -80,7 +82,7 @@ final class NotchController {
         let host = NotchHost(
             rootView: NotchView(
                 state: state, model: model, attention: attention, settings: settings, navigator: navigator,
-                reviews: reviews, meetings: meetings
+                reviews: reviews, meetings: meetings, office: office
             ) { [weak self] open in
                 self?.setExpanded(open, after: .zero)
             }
@@ -158,7 +160,10 @@ final class NotchController {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             if state.expanded != open { state.openHeight = nil }
-            if open, !state.expanded { Task { await attention.refresh() } }
+            if open, !state.expanded {
+                if let tab = status.tab { state.tab = tab }
+                Task { await attention.refresh() }
+            }
             state.expanded = open
             // Now, not on the next turn: the window has grown before the view opens into it.
             place()
@@ -240,6 +245,8 @@ struct NotchView: View {
     let navigator: Navigator
     let reviews: ReviewsModel
     let meetings: MeetingsModel
+    /// The panel's own: the Office page animates from what its model's last reading changed.
+    let office: OfficeModel
     /// Opens the card on a click, and closes it after one of its buttons opened the window.
     let setExpanded: (Bool) -> Void
     @Environment(\.motionLevel) private var motion
@@ -283,6 +290,7 @@ struct NotchView: View {
         .environment(\.colorScheme, .dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(Motion.animation(Self.glide, motion), value: state.expanded)
+        .animation(Motion.animation(Motion.layout, motion), value: state.tab)
         .animation(Motion.animation(Self.glide, motion), value: wings)
         .animation(Motion.animation(Self.glide, motion), value: side)
         .animation(Motion.animation(Motion.content, motion), value: icon)
@@ -300,6 +308,15 @@ struct NotchView: View {
                 insertion: .opacity.combined(with: .offset(y: -6)).animation(.smooth(duration: 0.4).delay(0.14)),
                 removal: .opacity.combined(with: .offset(y: -6)).animation(.smooth(duration: 0.3)))
         case .reduced: .opacity
+        case .off: .identity
+        }
+    }
+
+    /// The old tab goes at once and the new one fades in once the buttons below have moved, so nothing overlaps.
+    private var tabContent: AnyTransition {
+        switch motion {
+        case .full: .asymmetric(insertion: .opacity.animation(.smooth(duration: 0.25).delay(0.2)), removal: .identity)
+        case .reduced: .asymmetric(insertion: .opacity, removal: .identity)
         case .off: .identity
         }
     }
@@ -444,57 +461,27 @@ struct NotchView: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text(model.isPaused ? Copy.paused : Copy.running).font(.callout.weight(.semibold))
+            HStack(spacing: 4) {
+                ForEach(NotchTab.allCases, id: \.self, content: tabButton)
                 Spacer(minLength: 0)
+                Text(model.isPaused ? Copy.paused : Copy.running).font(.caption).foregroundStyle(.secondary)
                 chip(nil, "power", help: Copy.quit) { LinkDelegate.quit() }
             }
             if let since = meetings.recordingSince { StopRecordingButton(model: meetings, since: since) }
             if let error = model.errorText {
                 Text(error).font(.caption).foregroundStyle(.yellow).lineLimit(2)
             }
-            if attention.document?.t3Readable == false {
-                Text(Copy.t3Unreadable).font(.caption).foregroundStyle(.yellow).lineLimit(2)
-            }
-            ForEach(attention.waiting.prefix(3)) { session in
-                WaitingRow(session: session) {
-                    if session.source == "t3" {
-                        openT3Code()
-                        setExpanded(false)
-                    } else {
-                        open(.section(.office))
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                switch state.tab {
+                case .mergeRequests: mergeRequests
+                case .agents: agents
+                case .system: NotchSystem { open(.section(.system)) }
                 }
             }
-            // Two at most: the panel is a glance, and the window lists the rest.
-            ForEach(running.prefix(2), id: \.id) { review in
-                ReviewingNow(
-                    running: review,
-                    queued: review.id == running.prefix(2).last?.id ? model.state?.agentReview?.queued.count ?? 0 : 0)
-            }
-            ForEach(fixing.prefix(2), id: \.id) { fix in
-                Label(
-                    Copy.notchFixing(DisplayText.clean(fix.mrTitle ?? fix.mrKey, max: 120)),
-                    systemImage: "wrench.and.screwdriver"
-                )
-                .font(.callout)
-                .lineLimit(2)
-            }
-            ForEach(attention.document?.finished.prefix(2) ?? []) { FinishedRow(run: $0) }
-            if let reviewed = model.state?.recentReviews, !reviewed.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(Copy.notchReviewed).font(.caption).foregroundStyle(.secondary)
-                    ForEach(reviewed.prefix(2), id: \.id) { review in
-                        ReviewedRow(review: review) {
-                            Task { await reviews.select(review.mrKey) }
-                            open(.section(.reviews))
-                        }
-                    }
-                }
-            }
-            if let document = attention.document, !document.limits.isEmpty {
-                LimitsRow(limits: document.limits, readAt: document.limitsAt)
-            }
+            // Read only while the tab is open; the id starts this again for each one.
+            .task { if state.tab == .agents { await office.runPollLoop(every: .seconds(5)) } }
+            .id(state.tab)
+            .transition(tabContent)
             HStack(spacing: 6) {
                 chip(Copy.notchMessages(model.badgeCount), "bubble.left.and.bubble.right") { open(.section(.messages)) }
                 chip(Copy.notchToReview(model.state?.reviewRequested ?? 0), "checklist") { open(.section(.reviews)) }
@@ -511,6 +498,92 @@ struct NotchView: View {
         .padding(.top, 6)
         .padding(.bottom, 16)
         .frame(width: NotchGeometry.expandedSize.width - 2 * NotchGeometry.ear, alignment: .leading)
+    }
+
+    /// Drawn by hand: a segmented picker is grey in a window that is not active, as the panel never is.
+    private func tabButton(_ tab: NotchTab) -> some View {
+        let selected = state.tab == tab
+        let waiting = tab == .agents ? attention.waiting.count : 0
+        return Button { state.tab = tab } label: {
+            HStack(spacing: 4) {
+                Text(Copy.notchTab(tab))
+                if waiting > 0 { Text("\(waiting)").monospacedDigit().foregroundStyle(.orange) }
+            }
+            .font(.callout.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(.white.opacity(selected ? 1 : 0.6))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.white.opacity(selected ? 0.2 : 0), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(waiting > 0 ? "\(Copy.notchTab(tab)), \(Copy.notchNeedsYou(waiting))" : Copy.notchTab(tab))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// What Suica does with MRs. Two of each at most: the panel is a glance, and the window lists the rest.
+    @ViewBuilder private var mergeRequests: some View {
+        let reviewed = model.state?.recentReviews ?? []
+        ForEach(running.prefix(2), id: \.id) { review in
+            ReviewingNow(
+                running: review,
+                queued: review.id == running.prefix(2).last?.id ? model.state?.agentReview?.queued.count ?? 0 : 0)
+        }
+        ForEach(fixing.prefix(2), id: \.id) { fix in
+            Label(
+                Copy.notchFixing(DisplayText.clean(fix.mrTitle ?? fix.mrKey, max: 120)),
+                systemImage: "wrench.and.screwdriver"
+            )
+            .font(.callout)
+            .lineLimit(2)
+        }
+        if !reviewed.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Copy.notchReviewed).font(.caption).foregroundStyle(.secondary)
+                ForEach(reviewed.prefix(2), id: \.id) { review in
+                    ReviewedRow(review: review) {
+                        Task { await reviews.select(review.mrKey) }
+                        open(.section(.reviews))
+                    }
+                }
+            }
+        } else if running.isEmpty, fixing.isEmpty {
+            empty(Copy.notchNoReviews)
+        }
+    }
+
+    /// The Coding Agents of this Mac: who waits, who works, who just ended, and Claude's limits.
+    @ViewBuilder private var agents: some View {
+        let waiting = attention.waiting.prefix(3)
+        let working = office.sessions.filter { $0.status == .working }
+        let finished = attention.document?.finished ?? []
+        if attention.document?.t3Readable == false {
+            Text(Copy.t3Unreadable).font(.caption).foregroundStyle(.yellow).lineLimit(2)
+        }
+        ForEach(waiting) { session in
+            WaitingRow(session: session) {
+                if session.source == "t3" {
+                    openT3Code()
+                    setExpanded(false)
+                } else {
+                    open(.section(.office))
+                }
+            }
+        }
+        // Four with the waiting ones, so the card always fits the panel's room.
+        ForEach(working.prefix(4 - waiting.count)) { session in WorkingRow(session: session) { open(.section(.office)) } }
+        ForEach(finished.prefix(2)) { FinishedRow(run: $0) }
+        if waiting.isEmpty, working.isEmpty, finished.isEmpty {
+            empty(office.errorText ?? (office.loaded ? Copy.notchNoAgents : Copy.loading))
+        }
+        if let document = attention.document, !document.limits.isEmpty {
+            LimitsRow(limits: document.limits, readAt: document.limitsAt)
+        }
+    }
+
+    private func empty(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary)
     }
 
     private func chip(_ title: String?, _ symbol: String, help: String? = nil, action: @escaping () -> Void) -> some View {

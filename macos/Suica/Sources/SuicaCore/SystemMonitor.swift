@@ -294,13 +294,13 @@ public enum SystemReader {
         SystemVitals(cpu: cpuTicks(), memory: memory(), fanRPM: SMCFanReader.read())
     }
 
-    /// One full sample. `ps` runs off the calling actor.
-    @concurrent public static func read() async -> SystemReadout {
+    /// One full sample, or one without the processes, which take a run of `ps`. It runs off the calling actor.
+    @concurrent public static func read(withProcesses: Bool = true) async -> SystemReadout {
         SystemReadout(
             time: ProcessInfo.processInfo.systemUptime, cpu: cpuTicks(), loadAverages: loadAverages(),
             cores: ProcessInfo.processInfo.activeProcessorCount, memory: memory(), disk: disk(),
             network: network(), battery: battery(), thermal: ThermalLevel(ProcessInfo.processInfo.thermalState),
-            uptime: uptime(), processes: await processes())
+            uptime: uptime(), processes: withProcesses ? await processes() : [])
     }
 
     static func cpuTicks() -> CPUTicks? {

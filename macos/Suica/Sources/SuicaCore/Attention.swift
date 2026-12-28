@@ -148,6 +148,11 @@ public final class AttentionModel {
     }
 }
 
+/// The tabs of the notch's card.
+public enum NotchTab: CaseIterable, Sendable {
+    case mergeRequests, agents, system
+}
+
 /// The one thing the closed notch says, most pressing first.
 public enum NotchStatus: Equatable, Sendable {
     /// The microphone records a meeting, or hears nothing.
@@ -192,6 +197,15 @@ public enum NotchStatus: Equatable, Sendable {
         switch self {
         case .reviewing, .polling, .idle: false
         case .recording, .waiting, .unreachable, .fixing, .finished, .paused, .needsYou: true
+        }
+    }
+
+    /// The tab that shows what the closed notch says; nil when no tab has it, and the card keeps the last one.
+    public var tab: NotchTab? {
+        switch self {
+        case .waiting, .finished: .agents
+        case .reviewing, .fixing: .mergeRequests
+        case .recording, .unreachable, .paused, .polling, .needsYou, .idle: nil
         }
     }
 

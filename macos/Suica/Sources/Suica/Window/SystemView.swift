@@ -341,7 +341,7 @@ struct SystemView: View {
     // MARK: Colours
 
     /// The figure's own colour while normal, orange above 75 %, red above 90 %.
-    private static func color(_ level: UsageLevel?, normal: Color) -> Color {
+    static func color(_ level: UsageLevel?, normal: Color) -> Color {
         switch level {
         case .warning: .orange
         case .critical: .red
@@ -403,7 +403,7 @@ private struct Figure: View {
 }
 
 /// How full something is. Drawn by hand: a ProgressView loses its tint while the window is inactive.
-private struct UsageBar: View {
+struct UsageBar: View {
     let share: Double
     let color: Color
 
