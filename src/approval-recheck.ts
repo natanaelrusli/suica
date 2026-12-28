@@ -142,19 +142,16 @@ export function createApprovalRecheck(deps: RecheckDeps): ApprovalRecheck {
     const outcome = await deps.approve(mr.key, review.headSha);
     log.info("approval rechecked", { mr_key: mr.key, approve: true, outcome });
     if (outcome !== "approved") return;
+    // Recorded before the threads are resolved, and that time kept: it tells whose approval it is.
+    const at = deps.now();
+    const record = (detail: string): void => {
+      const fields = { approved: true, approval: verdict, detail };
+      deps.store.transitionAgentReview(review.id, ["posted"], "posted", fields, at);
+    };
+    const note = `Approved as you after rechecking the review and discussion at commit ${review.headSha.slice(0, 8)}.`;
+    record(note);
     const resolved = await deps.resolveOwnThreads(mr.key);
-    deps.store.transitionAgentReview(
-      review.id,
-      ["posted"],
-      "posted",
-      {
-        approved: true,
-        approval: verdict,
-        detail:
-          `Approved as you after rechecking the review and discussion at commit ${review.headSha.slice(0, 8)}. ${resolved}`.trim(),
-      },
-      deps.now(),
-    );
+    if (resolved !== "") record(`${note} ${resolved}`);
   };
 
   return {

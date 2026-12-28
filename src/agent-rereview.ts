@@ -60,6 +60,13 @@ function movedPastReview(
   return review.headSha !== head;
 }
 
+/** The detail of a run that was skipped because the MR became a draft. */
+export const DRAFT_SKIP = "the MR is a draft";
+
+function skippedAsDraft(review: AgentReviewRow | undefined): boolean {
+  return review?.status === "skipped" && review.detail === DRAFT_SKIP;
+}
+
 /**
  * Tracks the head of each review-requested MR and finds the MRs due for an Agent Re-review: not a
  * draft, the head unchanged for `afterMs` and never queued, and past the MR's last review
@@ -84,13 +91,12 @@ export function planRereviews(input: RereviewInput): RereviewPlan {
       heads.set(mr.key, { head, changedAt: input.now, queuedHead: old.queuedHead });
     } else if (coversHead(input.latest.get(mr.key), head)) {
       heads.set(mr.key, { ...old, queuedHead: head });
-    } else if (mr.draft && input.latest.get(mr.key)?.status === "skipped") {
-      heads.set(mr.key, { ...old, queuedHead: "" });
     } else {
-      heads.set(mr.key, old);
+      const tracked = skippedAsDraft(input.latest.get(mr.key)) ? { ...old, queuedHead: "" } : old;
+      heads.set(mr.key, tracked);
       if (
         !mr.draft &&
-        old.queuedHead !== head &&
+        tracked.queuedHead !== head &&
         input.now - old.changedAt >= input.afterMs &&
         movedPastReview(input, mr.key, head)
       ) {

@@ -277,9 +277,14 @@ function namesOnly(text: string, allowed: ReadonlySet<string>): boolean {
  * finding or open item without a severity counts as serious, since the wording is a model's.
  */
 export function isReadyToApprove(markdown: string, when: ApproveWhen = "minor"): boolean {
-  const allowed = LEFT_ALLOWED[when];
   // A template review that says "no" is never ready, and one that says "yes" must match its findings.
   if (/^\s*ready to approve:\s*no\s*$/im.test(markdown)) return false;
+  return leavesOnly(markdown, when);
+}
+
+/** `isReadyToApprove` by the findings and open items alone, whatever the review concludes. */
+export function leavesOnly(markdown: string, when: ApproveWhen): boolean {
+  const allowed = LEFT_ALLOWED[when];
   return (
     countFindings(markdown).every((each) => allowed.has(each.severity)) &&
     openPreviousItems(markdown).every((text) => namesOnly(text, allowed))

@@ -38,9 +38,9 @@ Since the Owner's decision of 2026-12-28 an MR the agent approved as the Owner i
 
 With `review.approve`, a posted review that finds a serious problem takes back the approval the agent gave earlier (Owner's decision of 2026-12-28), so the MR cannot be merged on it.
 
-- Serious: the review's own text leaves something above Minor (whatever `review.approveWhen` is) and the review is not ready to approve. A judge that failed is not enough.
-- The agent's own: GitLab shows both approvals as the Owner's, so its `approved_at` must fall in the 60 seconds before the agent recorded an approval (0.4 to 17 seconds in 120 approvals). Otherwise, or without `approved_at`, the approval stays.
-- Done only when GitLab shows the approval gone. If not, the review's detail says to check GitLab; it is not tried again.
+- Serious: the review's own text leaves something above Minor (whatever `review.approveWhen` is) and the review is not ready to approve. A judge that failed is not enough, nor is the review's own "Ready to approve: no", which it also writes for a Minor.
+- The agent's own: GitLab shows both approvals as the Owner's, so its `approved_at` must fall between 60 seconds before and 10 seconds after the agent recorded an approval (0.4 to 17 seconds before in 120 approvals). Otherwise, or without `approved_at`, the approval stays.
+- Done only when GitLab shows the approval gone. Transient failures are retried within the run. If it still fails, the review's detail says to check GitLab and `alert.unapprove-failed` tells the Owner; it is not tried again later. Killing the agent between the last comment and the withdrawal loses it; a normal stop waits for it.
 - The MR's reviews then lose their `approved` mark, so an approval after that counts as given by hand.
 
 ## Kept as it was

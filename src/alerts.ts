@@ -17,6 +17,7 @@ export const ALERT_NAMES = [
   "alert.review-posted",
   "alert.review-approved",
   "alert.review-post-failed",
+  "alert.unapprove-failed",
   "alert.review-failed",
   "alert.review-skipped",
   "alert.fix-ready",
@@ -43,6 +44,7 @@ export const ALERT_PLACEHOLDERS: Readonly<Record<AlertName, readonly string[]>> 
   "alert.review-posted": ["mr.title"],
   "alert.review-approved": ["mr.title"],
   "alert.review-post-failed": ["mr.title"],
+  "alert.unapprove-failed": ["mr.title"],
   "alert.review-failed": ["mr.title", "review.reason"],
   "alert.review-skipped": ["mr.title", "review.reason"],
   "alert.fix-ready": ["mr.title", "fix.threads"],
@@ -66,6 +68,7 @@ export const ALERT_SOUNDS: Readonly<Partial<Record<AlertName, string>>> = {
   "alert.pipeline-fix-ready": "Glass",
   "alert.merge-ready": "Glass",
   "alert.review-post-failed": "Basso",
+  "alert.unapprove-failed": "Basso",
   "alert.review-failed": "Basso",
   "alert.fix-failed": "Basso",
   "alert.fix-pushed": "Basso",
@@ -88,6 +91,8 @@ export const DEFAULT_ALERTS: AlertTemplates = {
     "✅ Review diposting, MR di-approve\n{{mr.title}}: sudah diposting ke GitLab dan MR di-approve.",
   "alert.review-post-failed":
     "⚠️ Review agen gagal diposting\n{{mr.title}}: periksa GitLab, lalu posting dari Suica.",
+  "alert.unapprove-failed":
+    "⚠️ Approval belum dicabut\n{{mr.title}}: review ulang menemukan masalah serius, tapi approval mungkin masih ada. Cek di GitLab.",
   "alert.review-failed": "❌ Review agen gagal\n{{mr.title}}: {{review.reason}}",
   "alert.review-skipped": "⏭️ Review agen dilewati\n{{mr.title}}: {{review.reason}}",
   "alert.fix-ready":

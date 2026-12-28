@@ -281,7 +281,10 @@ export interface Store {
   agentReviewedKeys(): Set<string>;
   /** MRs the agent approved as the Owner after one of its reviews and did not withdraw, however long ago. */
   agentApprovedKeys(): Set<string>;
-  /** When the agent recorded its approvals of the MR, in epoch milliseconds, seconds after GitLab's own time. */
+  /**
+   * When the agent recorded its approvals of the MR, in epoch milliseconds: seconds after GitLab's
+   * own time, or later for a review that found the earlier approval still there.
+   */
   agentApprovalTimes(mrKey: string): number[];
   /** Forgets the agent's approvals of the MR, once withdrawn: an approval from then on is the Owner's. */
   clearAgentApprovals(mrKey: string): void;
@@ -290,11 +293,12 @@ export interface Store {
   agentReviewActivity(): { running: AgentReviewRow[]; queued: AgentReviewRow[] };
   /** The newest finished review (ready or posted) of each MR, newest first. */
   recentAgentReviews(limit: number): AgentReviewRow[];
+  /** Skipped and cancelled reviews count only when the model had finished: that run was paid for. */
   countAgentReviews(trigger: AgentReviewTrigger, since: number): number;
   /**
    * Puts a running review back in the queue, as if it never started; with `retry`, a running or
-   * ready one, to start again at `retry.at`. False when another review of the MR is open: two would
-   * both be posted.
+   * ready one, to start again at `retry.at`, but not while another review of the MR is open: two
+   * would both be posted. False when nothing changed.
    */
   requeueAgentReview(id: number, now: number, retry?: ReviewRetry): boolean;
   /** Holds a review that waits for a retry until at least `until`; one that can start now is left alone. */
@@ -1226,7 +1230,7 @@ export function openStore(path: string): Store {
     countAgentReviews(trigger, since) {
       const row = db
         .prepare(
-          "SELECT COUNT(*) AS n FROM agent_review WHERE trigger = ? AND created_at >= ? AND status NOT IN ('skipped', 'cancelled')",
+          "SELECT COUNT(*) AS n FROM agent_review WHERE trigger = ? AND created_at >= ? AND (status NOT IN ('skipped', 'cancelled') OR body IS NOT NULL)",
         )
         .get(trigger, since);
       return row === undefined ? 0 : integer(row, "n");

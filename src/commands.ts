@@ -736,7 +736,11 @@ async function messageCommand(key: string): Promise<number> {
 async function approveCommand(key: string, sha: string): Promise<number> {
   const { gitlab } = loadConfig(defaultConfigPath());
   const log = createLogger();
-  const outcome = await approveMergeRequest({ post: glabPost(gitlab), log }, key, sha);
+  const outcome = await approveMergeRequest(
+    { post: glabPost(gitlab), rest: glabRest(gitlab), log, now: Date.now },
+    key,
+    sha,
+  );
   if (outcome === "approved") await resolveOwnThreads({ graphql: glabRunner(gitlab), log }, key);
   process.stdout.write(`${actionJson(outcome)}\n`);
   return outcome === "approved" ? 0 : 1;

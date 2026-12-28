@@ -15,6 +15,7 @@ import { SUICA_REVIEW_LAYER } from "./review-template.ts";
 import {
   byAge,
   coversHead,
+  DRAFT_SKIP,
   fetchSinceDiff,
   planRereviews,
   rereviewWaiting,
@@ -40,12 +41,7 @@ import {
   versionsSchema,
 } from "./review-input.ts";
 import type { GraphqlRunner, PostJsonRunner, PostRunner, RestRunner } from "./gitlab.ts";
-import {
-  extractFindings,
-  isReadyToApprove,
-  placeFinding,
-  summaryWithout,
-} from "./inline-review.ts";
+import { extractFindings, leavesOnly, placeFinding, summaryWithout } from "./inline-review.ts";
 import type { Finding, ThreadPosition } from "./inline-review.ts";
 import type { Logger } from "./log.ts";
 import { detectModelClis, resolveModelCli } from "./model-cli.ts";
@@ -78,7 +74,7 @@ import type {
   ResolveOutcome,
   WithdrawOutcome,
 } from "./reviews.ts";
-import type { AgentReviewRow, Store, TokenPurpose } from "./store.ts";
+import type { AgentReviewRow, AgentReviewStatus, Store, TokenPurpose } from "./store.ts";
 import { resumeReviewPosting } from "./review-post.ts";
 import { sanitizeForGitLab } from "./review-sanitize.ts";
 import { measureReviewStage } from "./review-timing.ts";
@@ -335,6 +331,9 @@ export interface ReviewDeps {
   readonly alerts?: AlertTemplates;
 }
 
+/** Tells the Owner of an approval that could not be withdrawn; without them only the row says so. */
+type PostAlerts = Partial<Pick<ReviewDeps, "notifier" | "alerts">>;
+
 const ALERT_MR_TITLE_MAX = 80;
 const ALERT_REASON_MAX = 120;
 
@@ -365,7 +364,7 @@ function changedLines(detail: MrDetailJson): number {
 }
 
 async function notifyQuietly(
-  deps: ReviewDeps,
+  deps: Pick<ReviewDeps, "notifier" | "alerts" | "log">,
   name: AlertName,
   mrTitle: string,
   reason?: string,
@@ -589,13 +588,17 @@ function tryAgainLater(deps: ReviewDeps, row: AgentReviewRow, error: unknown): b
   return true;
 }
 
+/** A newer review in one of these covers the MR; one that failed, was skipped or cancelled does not. */
+const REPLACES: readonly AgentReviewStatus[] = ["queued", "running", "ready", "posting", "posted"];
+
 /**
  * Drops a finished review that can no longer be posted because the MR changed, when a poll or the
  * Owner already queued a newer one: that one covers the change. False when there is none.
  */
 function superseded(deps: Pick<ReviewDeps, "store" | "log" | "now">, row: AgentReviewRow): boolean {
   const newest = deps.store.latestAgentReviews().get(row.mrKey);
-  if (newest === undefined || newest.id === row.id) return false;
+  if (newest === undefined || newest.id === row.id || !REPLACES.includes(newest.status))
+    return false;
   const detail = "The MR changed during the review; a newer review replaces this one.";
   if (!deps.store.transitionAgentReview(row.id, ["ready"], "skipped", { detail }, deps.now()))
     return false;
@@ -734,7 +737,7 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
     const { detail, reviewInput } = await stage("input", () =>
       retry(async () => {
         const detail = await fetchMrDetail(deps.graphql, deps.rest, row.mrKey);
-        if (detail.draft) throw new Skip("the MR is a draft");
+        if (detail.draft) throw new Skip(DRAFT_SKIP);
         const reviewInput = await loadReviewInput(deps.rest, detail);
         assertReviewCoverage(reviewInput);
         return { detail, reviewInput };
@@ -1313,11 +1316,12 @@ function inlineDetail(posted: number, total: number): string {
  * failed post goes back to ready with a note to check GitLab before trying again.
  */
 export async function postAgentReview(
-  deps: Pick<ReviewDeps, "store" | "now" | "log" | "rest" | "graphql" | "retryDelaysMs"> & {
-    readonly config: Pick<Config, "review">;
-    readonly post: PostRunner;
-    readonly postJson: PostJsonRunner;
-  },
+  deps: Pick<ReviewDeps, "store" | "now" | "log" | "rest" | "graphql" | "retryDelaysMs"> &
+    PostAlerts & {
+      readonly config: Pick<Config, "review">;
+      readonly post: PostRunner;
+      readonly postJson: PostJsonRunner;
+    },
   id: number,
   mode: PostMode = deps.config.review.postAs,
 ): Promise<PostOutcome> {
@@ -1465,22 +1469,38 @@ const WITHDRAW_DETAIL: Record<WithdrawOutcome, string> = {
  * a problem above Minor takes back the approval the agent gave the MR earlier, never the Owner's own.
  */
 async function approveAfterPost(
-  deps: Pick<ReviewDeps, "store" | "now" | "log" | "graphql" | "rest"> & {
-    readonly config: Pick<Config, "review">;
-    readonly post: PostRunner;
-  },
+  deps: Pick<ReviewDeps, "store" | "now" | "log" | "graphql" | "rest" | "retryDelaysMs"> &
+    PostAlerts & {
+      readonly config: Pick<Config, "review">;
+      readonly post: PostRunner;
+    },
   row: AgentReviewRow,
   detail: string,
 ): Promise<void> {
   if (!deps.config.review.approve || row.headSha === null || row.body === null) return;
   if (!approves(row.body, row.approval, deps.config.review.approveWhen)) {
-    // The review itself must show a serious problem: a judge that failed also does not approve.
-    const outcome = isReadyToApprove(row.body, "minor")
+    // The findings themselves must be serious: the judge also says no when it failed, and the
+    // review concludes "Ready to approve: no" for a Minor too.
+    const again = <T>(run: () => Promise<T>): Promise<T> =>
+      retryTransient(run, isTransient, { delaysMs: deps.retryDelaysMs });
+    const outcome = leavesOnly(row.body, "minor")
       ? "kept"
-      : await withdrawApproval(deps, row.mrKey, deps.store.agentApprovalTimes(row.mrKey));
+      : await withdrawApproval(
+          {
+            log: deps.log,
+            rest: (path) => again(() => deps.rest(path)),
+            post: (path, fields) => again(() => deps.post(path, fields)),
+          },
+          row.mrKey,
+          deps.store.agentApprovalTimes(row.mrKey),
+        );
     if (outcome === "withdrawn") deps.store.clearAgentApprovals(row.mrKey);
     if (outcome !== "kept") {
-      deps.log.info("agent review approval withdrawn", { id: row.id, mr_key: row.mrKey, outcome });
+      deps.log.info("agent review approval withdrawal", { id: row.id, mr_key: row.mrKey, outcome });
+    }
+    if (outcome === "failed" && deps.notifier !== undefined) {
+      const title = row.mrTitle ?? row.mrKey;
+      await notifyQuietly({ ...deps, notifier: deps.notifier }, "alert.unapprove-failed", title);
     }
     const notes = [
       detail,
@@ -1510,18 +1530,17 @@ async function approveAfterPost(
     outcome === "failed" &&
     (await agentApprovalStands(deps, row.mrKey, deps.store.agentApprovalTimes(row.mrKey)));
   deps.log.info("agent review approval", { id: row.id, mr_key: row.mrKey, outcome, stands });
-  const approved = outcome === "approved" || stands;
-  const note =
-    outcome === "approved" || stands
-      ? `${stands ? "Your earlier approval stands" : "Approved as you"} at commit ${row.headSha.slice(0, 8)}. ${resolvedNote(await resolveOwnThreads(deps, row.mrKey))}`.trim()
-      : APPROVAL_DETAIL[outcome];
-  deps.store.transitionAgentReview(
-    row.id,
-    ["posted"],
-    "posted",
-    { approved, detail: [detail, note].filter(Boolean).join(" ") },
-    deps.now(),
-  );
+  // Recorded before the threads are resolved, and that time kept: it tells whose approval it is.
+  const at = deps.now();
+  const record = (approved: boolean, note: string): void => {
+    const fields = { approved, detail: [detail, note].filter(Boolean).join(" ") };
+    deps.store.transitionAgentReview(row.id, ["posted"], "posted", fields, at);
+  };
+  if (outcome !== "approved" && !stands) return record(false, APPROVAL_DETAIL[outcome]);
+  const note = `${stands ? "Your earlier approval stands" : "Approved as you"} at commit ${row.headSha.slice(0, 8)}.`;
+  record(true, note);
+  const resolved = resolvedNote(await resolveOwnThreads(deps, row.mrKey));
+  if (resolved !== "") record(true, `${note} ${resolved}`);
 }
 
 export function resolvedNote(threads: ResolveOutcome): string {

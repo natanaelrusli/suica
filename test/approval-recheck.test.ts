@@ -205,19 +205,18 @@ describe("createApprovalRecheck", () => {
     await createApprovalRecheck(h.deps).run(ONE);
     expect(h.prompts[0]).toContain("- AUTHOR: Accepted risk.");
     expect(h.approvals).toEqual([`g/p!1 ${HEAD}`]);
-    expect(h.transitions).toEqual([
-      [
+    // Recorded before the threads are resolved, and again with their count at the same time.
+    const note = `Approved as you after rechecking the review and discussion at commit ${HEAD.slice(0, 8)}.`;
+    const approval = { approve: true, reason: "only Minor left." };
+    expect(h.transitions).toEqual(
+      [note, `${note} Resolved 1 of your threads.`].map((detail) => [
         4,
         ["posted"],
         "posted",
-        {
-          approved: true,
-          approval: { approve: true, reason: "only Minor left." },
-          detail: `Approved as you after rechecking the review and discussion at commit ${HEAD.slice(0, 8)}. Resolved 1 of your threads.`,
-        },
+        { approved: true, approval, detail },
         100,
-      ],
-    ]);
+      ]),
+    );
     expect(h.logs).toContainEqual([
       "approval rechecked",
       { mr_key: "g/p!1", approve: true, outcome: "approved" },

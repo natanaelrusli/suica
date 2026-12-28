@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -125,4 +125,55 @@ describe("suica review options and queue", () => {
       line: '{"status":"queued"}',
     });
   }, 20_000);
+});
+
+describe("suica reviews --json", () => {
+  it("shows a push to an MR the agent approved, and not one to an MR you approved", () => {
+    const store = openStore(statePath);
+    for (const iid of [1, 2]) {
+      const id = store.queueAgentReview(`g/p!${iid}`, "auto", 1) ?? 0;
+      store.transitionAgentReview(id, ["queued"], "running", {}, 1);
+      const fields = { headSha: "old", body: "ok", approved: iid === 1 };
+      store.transitionAgentReview(id, ["running"], "posted", fields, 1);
+    }
+    store.close();
+    const me = { username: "me", name: "Me" };
+    const nodes = [1, 2].map((iid) => ({
+      iid: String(iid),
+      title: `MR ${iid}`,
+      webUrl: `https://h/g/p/-/merge_requests/${iid}`,
+      draft: false,
+      createdAt: "2026-12-28T00:00:00Z",
+      diffHeadSha: "new",
+      description: "",
+      project: { fullPath: "g/p" },
+      author: { username: "alice", name: "Alice" },
+      reviewers: { nodes: [{ ...me, mergeRequestInteraction: { reviewState: "APPROVED" } }] },
+      headPipeline: null,
+      detailedMergeStatus: null,
+    }));
+    const page = (each: unknown[]) => ({ pageInfo: { hasNextPage: false }, nodes: each });
+    const answer = {
+      data: {
+        currentUser: {
+          ...me,
+          reviewRequestedMergeRequests: page(nodes),
+          authoredMergeRequests: page([]),
+        },
+      },
+    };
+    const glab = join(dir, "glab");
+    writeFileSync(join(dir, "answer.json"), JSON.stringify(answer));
+    writeFileSync(glab, `#!/bin/sh\ncat '${join(dir, "answer.json")}'\n`);
+    chmodSync(glab, 0o755);
+    writeFileSync(
+      configPath,
+      `gitlab:\n  hostname: h\n  glabPath: ${glab}\nstatePath: ${statePath}\n`,
+    );
+
+    const { status, line } = suica(["reviews", "--json"]);
+    expect(status).toBe(0);
+    const list = JSON.parse(line ?? "") as { mergeRequests: { changedSinceReview: unknown }[] };
+    expect(list.mergeRequests.map((mr) => mr.changedSinceReview !== null)).toEqual([true, false]);
+  });
 });

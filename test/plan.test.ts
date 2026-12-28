@@ -390,6 +390,24 @@ describe("review notices (flow C)", () => {
     expect(due.intents.map((i) => i.variant)).toEqual(["notice.refindings"]);
   });
 
+  it("announces an approval again once the one before it was taken back", () => {
+    const announced = round({ myState: "APPROVED", noticedState: "APPROVED", announcedReview: 3 });
+    const review = { ...posted(4, NOW - MINUTE), rereview: true };
+    const withdrawn = plan({
+      snapshot: snapshot({ reviewRequested: [theirs("UNAPPROVED")] }),
+      state: withRound(announced, review),
+    });
+    expect(withdrawn.intents).toEqual([]);
+    const after = withdrawn.roundUpdates[0]!.round;
+    // Approved by hand while the re-review's findings wait: they are moot.
+    const again = plan({
+      snapshot: snapshot({ reviewRequested: [theirs("APPROVED")] }),
+      state: withRound(after, review),
+    });
+    expect(again.intents.map((i) => i.variant)).toEqual(["notice.approved"]);
+    expect(again.roundUpdates[0]?.round.announcedReview).toBe(4);
+  });
+
   it("announces a posted re-review as notice.refindings with its new findings, once", () => {
     const state = withRound(round({ announcedReview: 3 }), {
       ...posted(4, NOW - 30 * MINUTE),

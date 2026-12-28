@@ -236,6 +236,10 @@ export function planTeams(input: PlanInput): TeamsPlan {
     let round = existing;
     if (myState !== existing.myState || myNotes !== existing.myNotes) {
       round = { ...existing, myState, myNotes, changedAt: now };
+      if (existing.myState === APPROVED && myState !== APPROVED) {
+        // The approval was taken back, by the agent or a push: the next one is news again.
+        round = { ...round, noticedState: UNREVIEWED };
+      }
       if (myState === UNREVIEWED && existing.myState !== UNREVIEWED) {
         // A new Review Request after an earlier review: do not announce the old comments again.
         round = { ...round, noticedState: UNREVIEWED, noticedNotes: myNotes };

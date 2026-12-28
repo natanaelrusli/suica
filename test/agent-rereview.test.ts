@@ -209,13 +209,19 @@ describe("planRereviews", () => {
   });
 
   it("re-reviews a head whose run was skipped because the MR was a draft by then, once it is ready", () => {
-    const skipped = new Map([["g/p!1", { ...base("skipped", null), id: 2 }]]);
+    const skippedFor = (detail: string) =>
+      new Map([["g/p!1", { ...base("skipped", null), id: 2, detail }]]);
     const used = new Map<string, ReviewHead>([
       ["g/p!1", { head: "sha-1-b", changedAt: NOW - 20 * MINUTE, queuedHead: "sha-1-b" }],
     ]);
-    const poll = (heads: ReadonlyMap<string, ReviewHead>, draft: boolean) =>
-      plan({ mrs: [mr(1, { headSha: "sha-1-b", draft })], heads, latest: skipped });
-    expect(poll(used, false).due).toEqual([]);
+    const poll = (
+      heads: ReadonlyMap<string, ReviewHead>,
+      draft: boolean,
+      detail = "the MR is a draft",
+    ) => plan({ mrs: [mr(1, { headSha: "sha-1-b", draft })], heads, latest: skippedFor(detail) });
+    expect(poll(used, false, "this commit was already reviewed").due).toEqual([]);
+    // Ready again before any poll saw the draft.
+    expect(poll(used, false).due).toHaveLength(1);
     const draft = poll(used, true);
     expect(draft.due).toEqual([]);
     expect(poll(draft.heads, false).due).toHaveLength(1);

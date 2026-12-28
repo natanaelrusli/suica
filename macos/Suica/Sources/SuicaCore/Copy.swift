@@ -217,6 +217,7 @@ public enum Copy {
         case "alert.review-posted": "Agent Review posted"
         case "alert.review-approved": "Agent Review posted and approved"
         case "alert.review-post-failed": "Agent Review not posted"
+        case "alert.unapprove-failed": "Approval not withdrawn"
         case "alert.review-failed": "Agent Review failed"
         case "alert.review-skipped": "Agent Review skipped"
         case "alert.fix-ready": "Agent Fix ready"
@@ -252,6 +253,8 @@ public enum Copy {
         case "alert.review-posted": "To you, when an Agent Review was posted automatically (review.post: auto)."
         case "alert.review-approved": "To you, when an Agent Review was posted automatically and the agent approved the MR."
         case "alert.review-post-failed": "To you, when posting an Agent Review automatically failed."
+        case "alert.unapprove-failed":
+            "To you, when a re-review found a serious problem and the agent could not take its approval back."
         case "alert.review-failed": "To you, when an Agent Review run failed."
         case "alert.review-skipped": "To you, when an Agent Review run was skipped."
         case "alert.fix-ready": "To you, when an Agent Fix for your MR waits for you to confirm and push."
