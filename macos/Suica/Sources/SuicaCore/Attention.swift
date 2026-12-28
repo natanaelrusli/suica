@@ -153,6 +153,29 @@ public enum NotchTab: CaseIterable, Sendable {
     case mergeRequests, agents, system
 }
 
+/// What the card's Agents tab lists, short enough that the card always fits the panel's room.
+public struct NotchAgents: Equatable, Sendable {
+    /// Waiting threads of T3 Code and Claude Code sessions, longest wait first.
+    public let waiting: [WaitingSession]
+    /// Other agents that wait, which `waiting` never has, then those at work.
+    public let sessions: [OfficeSession]
+    public let finished: [FinishedRun]
+
+    /// `sessions` are nil when they could not be read: the last ones may be long gone.
+    public init(attention: AttentionDocument?, sessions: [OfficeSession]?) {
+        waiting = Array((attention?.waiting ?? []).prefix(3))
+        finished = Array((attention?.finished ?? []).prefix(2))
+        let t3Readable = attention?.t3Readable ?? true
+        let asking = (sessions ?? []).filter {
+            $0.status == .waiting && $0.agent != "claude" && !(t3Readable && $0.isInT3Code)
+        }
+        let working = (sessions ?? []).filter { $0.status == .working }
+        self.sessions = Array((asking + working).prefix(4 - waiting.count))
+    }
+
+    public var isEmpty: Bool { waiting.isEmpty && sessions.isEmpty && finished.isEmpty }
+}
+
 /// The one thing the closed notch says, most pressing first.
 public enum NotchStatus: Equatable, Sendable {
     /// The microphone records a meeting, or hears nothing.

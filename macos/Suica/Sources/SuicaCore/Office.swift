@@ -73,6 +73,12 @@ public struct OfficeSession: Codable, Equatable, Sendable, Identifiable {
         return clean.isEmpty ? OfficeAgent(kind: agent).name : clean
     }
 
+    /// The Room's folder name as a row shows it.
+    public var roomLabel: String { DisplayText.clean(roomName, max: 60) }
+
+    /// T3 Code hosts it, also as a beta ("T3 Code (Beta).app").
+    public var isInT3Code: Bool { hostApp?.split(separator: "/").last?.hasPrefix("T3 Code") ?? false }
+
     /// The Session Title on the bubble's first line, at most 28 characters; nothing without a title.
     public var bubbleTitle: String { title.map { DisplayText.clean($0, max: 28) } ?? "" }
 
@@ -652,9 +658,12 @@ public final class OfficeModel {
     public func refresh(now: Date = Date()) async {
         do {
             let document = try await client.office()
+            // A loop that ended while it read must not overwrite what the next one read since.
+            guard !Task.isCancelled else { return }
             apply(document, now: now)
             errorText = nil
         } catch {
+            guard !Task.isCancelled else { return }
             errorText = MenuModel.message(for: error)
         }
         if selectedId != nil { await loadChat() }

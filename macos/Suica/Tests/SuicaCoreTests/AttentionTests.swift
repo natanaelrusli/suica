@@ -187,3 +187,28 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
         #expect(heard == (state == "1"))
     }
 }
+
+@Test func theAgentsTabListsWhoWaitsBeforeWhoWorks() {
+    func session(_ id: String, _ agent: String, _ status: OfficeStatus, in app: String? = nil) -> OfficeSession {
+        OfficeSession(
+            agent: agent, sessionId: id, cwd: "/w", status: status, activity: "", recentActions: [], startedAt: nil,
+            updatedAt: 1, pid: nil, room: "/w", roomName: "w", hostApp: app)
+    }
+    func ids(_ agents: NotchAgents) -> [String] { agents.sessions.map(\.sessionId) }
+    let t3 = "/Applications/T3 Code (Beta).app"
+    let sessions = [
+        session("works", "claude", .working), session("idles", "codex", .idle),
+        // Claude Code and T3 Code already say who waits: never twice.
+        session("claude", "claude", .waiting), session("t3", "codex", .waiting, in: t3),
+        session("codex", "codex", .waiting, in: "/Applications/Ghostty.app"),
+    ]
+    #expect(ids(NotchAgents(attention: nil, sessions: sessions)) == ["codex", "works"])
+    let unreadable = AttentionDocument(generatedAt: 1, t3Readable: false)
+    #expect(ids(NotchAgents(attention: unreadable, sessions: sessions)) == ["t3", "codex", "works"])
+
+    // Four rows together, at most three of them waiting threads.
+    let waiting = (0..<5).map { WaitingSession(id: "\($0)", source: "t3", title: "", kind: "question", detail: "", since: $0) }
+    let full = NotchAgents(attention: AttentionDocument(generatedAt: 1, waiting: waiting), sessions: sessions)
+    #expect(full.waiting.count == 3 && ids(full) == ["codex"])
+    #expect(NotchAgents(attention: nil, sessions: nil).isEmpty)
+}

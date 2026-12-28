@@ -24,12 +24,12 @@ The most pressing thing wins; `NotchStatus` in `SuicaCore` decides.
 
 - The right side shows, in this order: a speech bubble with how many messages and agents need the Owner, a spinner during a review or fix, a Claude limit from 80% used, or turning arrows while polling.
 - With words, the sides widen; they never open downwards. A long title is cut off with an ellipsis, and the card has it whole. The bare icons for reviewing, polling, paused and waiting messages stay narrow.
-- The card has three tabs (2026-12-28). Above them stay a running recording and an error; below them the buttons **Messages**, **To review** (opens Merge requests), **Pause**/**Resume** and **Open**. Beside the tabs stand **Polling** or **Paused** and Quit.
+- The card has three tabs (2026-12-28). Under the tab bar, on every tab, stay a running recording, an error and a T3 Code database that cannot be read; at the bottom the buttons **Messages**, **To review** (opens Merge requests), **Pause**/**Resume** and **Open**. Beside the tabs stand **Polling** or **Paused** and Quit.
 
   | Tab | Shows |
   |---|---|
   | **MR** | Up to two running reviews with their latest step, up to two running fixes, the last two MRs the agent reviewed (`recentReviews` in `suica state`: ready or posted, one row per MR; a click opens it) |
-  | **Agents**, with how many wait | Up to three waiting agents with what they ask, working ones up to four rows together (`suica office --json`, every 5 s while the tab is open; _my call_), up to two finished threads, Claude's limits |
+  | **Agents**, with how many wait | Up to three waiting agents with what they ask, then other agents that wait outside T3 Code, such as Codex (orange), and working ones (green), up to four rows together (`suica office --json`, every 5 s while the tab is open; _my call_), up to two finished threads, Claude's limits |
   | **System Resources** | CPU, memory, disk, battery, download and upload, every 2 s while the tab is open; a click opens the System page |
 
 - The card opens on the tab the notch talks about: Agents for a waiting or finished agent, MR for a review or fix; otherwise on the last tab used, MR at first (_my call_).

@@ -471,6 +471,10 @@ struct NotchView: View {
             if let error = model.errorText {
                 Text(error).font(.caption).foregroundStyle(.yellow).lineLimit(2)
             }
+            // On every tab: the Agents one cannot count threads it does not see.
+            if attention.document?.t3Readable == false {
+                Text(Copy.t3Unreadable).font(.caption).foregroundStyle(.yellow).lineLimit(2)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 switch state.tab {
                 case .mergeRequests: mergeRequests
@@ -555,13 +559,9 @@ struct NotchView: View {
 
     /// The Coding Agents of this Mac: who waits, who works, who just ended, and Claude's limits.
     @ViewBuilder private var agents: some View {
-        let waiting = attention.waiting.prefix(3)
-        let working = office.sessions.filter { $0.status == .working }
-        let finished = attention.document?.finished ?? []
-        if attention.document?.t3Readable == false {
-            Text(Copy.t3Unreadable).font(.caption).foregroundStyle(.yellow).lineLimit(2)
-        }
-        ForEach(waiting) { session in
+        let shown = NotchAgents(
+            attention: attention.document, sessions: office.errorText == nil ? office.sessions : nil)
+        ForEach(shown.waiting) { session in
             WaitingRow(session: session) {
                 if session.source == "t3" {
                     openT3Code()
@@ -571,11 +571,12 @@ struct NotchView: View {
                 }
             }
         }
-        // Four with the waiting ones, so the card always fits the panel's room.
-        ForEach(working.prefix(4 - waiting.count)) { session in WorkingRow(session: session) { open(.section(.office)) } }
-        ForEach(finished.prefix(2)) { FinishedRow(run: $0) }
-        if waiting.isEmpty, working.isEmpty, finished.isEmpty {
-            empty(office.errorText ?? (office.loaded ? Copy.notchNoAgents : Copy.loading))
+        ForEach(shown.sessions) { session in WorkingRow(session: session) { open(.section(.office)) } }
+        ForEach(shown.finished) { FinishedRow(run: $0) }
+        if let error = office.errorText {
+            Text(error).font(.caption).foregroundStyle(.yellow).lineLimit(2)
+        } else if shown.isEmpty {
+            empty(office.loaded ? Copy.notchNoAgents : Copy.loading)
         }
         if let document = attention.document, !document.limits.isEmpty {
             LimitsRow(limits: document.limits, readAt: document.limitsAt)

@@ -65,7 +65,8 @@ struct FinishedRow: View {
     }
 }
 
-/// A session whose agent is at work: its title, the project and what it does now. A click opens the Office page.
+/// A session whose agent is at work, or waits (orange): its title, the project and what it does now. A click opens
+/// the Office page.
 struct WorkingRow: View {
     let session: OfficeSession
     let open: () -> Void
@@ -73,10 +74,10 @@ struct WorkingRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 8) {
-                Circle().fill(.green).frame(width: 7, height: 7).frame(width: 16, height: 14)
+                Circle().fill(session.status == .waiting ? .orange : .green).frame(width: 7, height: 7).frame(width: 16, height: 14)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(session.heading).fontWeight(.medium)
-                    Text("\(session.roomName) · \(session.bubble)").foregroundStyle(.secondary)
+                    Text("\(session.roomLabel) · \(session.bubble)").foregroundStyle(.secondary)
                 }
                 .font(.caption)
                 .lineLimit(1)
