@@ -197,18 +197,24 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
     func ids(_ agents: NotchAgents) -> [String] { agents.sessions.map(\.sessionId) }
     let t3 = "/Applications/T3 Code (Beta).app"
     let sessions = [
-        session("works", "claude", .working), session("idles", "codex", .idle),
-        // Claude Code and T3 Code already say who waits: never twice.
-        session("claude", "claude", .waiting), session("t3", "codex", .waiting, in: t3),
-        session("codex", "codex", .waiting, in: "/Applications/Ghostty.app"),
+        session("works", "claude", .working), session("idles", "codex", .idle), session("claude", "claude", .waiting),
+        session("t3", "claude", .waiting, in: t3), session("gemini", "gemini", .waiting, in: "/Applications/Ghostty.app"),
     ]
-    #expect(ids(NotchAgents(attention: nil, sessions: sessions)) == ["codex", "works"])
-    let unreadable = AttentionDocument(generatedAt: 1, t3Readable: false)
-    #expect(ids(NotchAgents(attention: unreadable, sessions: sessions)) == ["t3", "codex", "works"])
+    func asks(_ id: String, _ source: String) -> WaitingSession {
+        WaitingSession(id: id, source: source, title: "", kind: "question", detail: "", since: 0)
+    }
+    func shown(_ waiting: [WaitingSession]) -> [String] {
+        ids(NotchAgents(attention: AttentionDocument(generatedAt: 1, waiting: waiting), sessions: sessions))
+    }
+    // Nothing that waits is lost while the attention feed is behind or cannot be read.
+    #expect(ids(NotchAgents(attention: nil, sessions: sessions)) == ["claude", "t3", "gemini", "works"])
+    // Never the same one twice.
+    #expect(shown([asks("claude", "claude")]) == ["t3", "gemini", "works"])
+    #expect(shown([asks("thread", "t3")]) == ["claude", "gemini", "works"])
 
     // Four rows together, at most three of them waiting threads.
-    let waiting = (0..<5).map { WaitingSession(id: "\($0)", source: "t3", title: "", kind: "question", detail: "", since: $0) }
+    let waiting = (0..<5).map { asks("\($0)", "t3") }
     let full = NotchAgents(attention: AttentionDocument(generatedAt: 1, waiting: waiting), sessions: sessions)
-    #expect(full.waiting.count == 3 && ids(full) == ["codex"])
+    #expect(full.waiting.count == 3 && ids(full) == ["claude"])
     #expect(NotchAgents(attention: nil, sessions: nil).isEmpty)
 }

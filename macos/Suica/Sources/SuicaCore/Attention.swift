@@ -157,7 +157,7 @@ public enum NotchTab: CaseIterable, Sendable {
 public struct NotchAgents: Equatable, Sendable {
     /// Waiting threads of T3 Code and Claude Code sessions, longest wait first.
     public let waiting: [WaitingSession]
-    /// Other agents that wait, which `waiting` never has, then those at work.
+    /// Other agents that wait and `waiting` lacks (Gemini CLI, or one that asked just now), then those at work.
     public let sessions: [OfficeSession]
     public let finished: [FinishedRun]
 
@@ -165,9 +165,12 @@ public struct NotchAgents: Equatable, Sendable {
     public init(attention: AttentionDocument?, sessions: [OfficeSession]?) {
         waiting = Array((attention?.waiting ?? []).prefix(3))
         finished = Array((attention?.finished ?? []).prefix(2))
-        let t3Readable = attention?.t3Readable ?? true
-        let asking = (sessions ?? []).filter {
-            $0.status == .waiting && $0.agent != "claude" && !(t3Readable && $0.isInT3Code)
+        let listed = attention?.waiting ?? []
+        // A T3 Code thread has another id than its session, so while one is listed its sessions could be the same.
+        let hasT3 = listed.contains { $0.source == "t3" }
+        let asking = (sessions ?? []).filter { session in
+            session.status == .waiting && !listed.contains { $0.id == session.sessionId }
+                && !(hasT3 && session.isInT3Code)
         }
         let working = (sessions ?? []).filter { $0.status == .working }
         self.sessions = Array((asking + working).prefix(4 - waiting.count))

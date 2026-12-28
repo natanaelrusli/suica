@@ -574,7 +574,8 @@ struct NotchView: View {
         ForEach(shown.sessions) { session in WorkingRow(session: session) { open(.section(.office)) } }
         ForEach(shown.finished) { FinishedRow(run: $0) }
         if let error = office.errorText {
-            Text(error).font(.caption).foregroundStyle(.yellow).lineLimit(2)
+            // The same one already shows above the tab.
+            if error != model.errorText { Text(error).font(.caption).foregroundStyle(.yellow).lineLimit(2) }
         } else if shown.isEmpty {
             empty(office.loaded ? Copy.notchNoAgents : Copy.loading)
         }

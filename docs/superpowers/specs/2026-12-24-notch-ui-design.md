@@ -29,7 +29,7 @@ The most pressing thing wins; `NotchStatus` in `SuicaCore` decides.
   | Tab | Shows |
   |---|---|
   | **MR** | Up to two running reviews with their latest step, up to two running fixes, the last two MRs the agent reviewed (`recentReviews` in `suica state`: ready or posted, one row per MR; a click opens it) |
-  | **Agents**, with how many wait | Up to three waiting agents with what they ask, then other agents that wait outside T3 Code, such as Codex (orange), and working ones (green), up to four rows together (`suica office --json`, every 5 s while the tab is open; _my call_), up to two finished threads, Claude's limits |
+  | **Agents**, with how many wait | Up to three waiting agents with what they ask, then others that wait and are not among them, such as Gemini CLI (orange), and working ones (green), up to four rows together (`suica office --json`, every 5 s while the tab is open; _my call_), up to two finished threads, Claude's limits |
   | **System Resources** | CPU, memory, disk, battery, download and upload, every 2 s while the tab is open; a click opens the System page |
 
 - The card opens on the tab the notch talks about: Agents for a waiting or finished agent, MR for a review or fix; otherwise on the last tab used, MR at first (_my call_).
@@ -73,6 +73,7 @@ The background agent reads `detailedMergeStatus` of the Owner's MRs in the poll 
 - Answering an approval or a question from Suica: T3 Code offers no way in for another app. A click brings T3 Code forward; it has no link to one thread either.
 - A reply box and changed files on a finished thread, for the same reason.
 - Codex's limits: only Claude's are read.
+- Gemini CLI and other agents outside T3 Code and Claude Code in the closed notch and the count beside **Agents**: they show only on the open tab, as `suica office attention` does not read them.
 - A macOS notification for a waiting agent: the notch, the menu bar badge and the popover show it.
 
 - Screens without a notch get no floating pill (_my call_: there the menu bar icon does the job).
