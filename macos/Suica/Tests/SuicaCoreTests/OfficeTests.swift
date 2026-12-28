@@ -239,6 +239,18 @@ private func chat(_ messages: [OfficeChatMessage], title: String? = "A title") -
     #expect(model.sessions.count == 1 && model.errorText != nil)
 }
 
+@MainActor @Test func aCancelledRefreshChangesNothing() async {
+    let model = OfficeModel(
+        client: FakeOfficeClient([.success(document([session("a")])), .success(document([])), .failure(.timedOut)]))
+    await model.refresh(now: at(0))
+    for _ in 0..<2 {
+        let late = Task { await model.refresh(now: at(2)) }
+        late.cancel()
+        await late.value
+    }
+    #expect(model.sessions.count == 1 && model.errorText == nil)
+}
+
 // MARK: - Model: rooms and layout
 
 @MainActor @Test func sessionsAreGroupedByRoomAndKeepTheirDeskOrder() {

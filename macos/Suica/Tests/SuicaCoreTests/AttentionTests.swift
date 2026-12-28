@@ -134,6 +134,17 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
     #expect(await status(state(teams: teams), polling: true) == .polling)
 }
 
+@Test func theCardOpensOnTheTabTheNotchTalksAbout() {
+    #expect(NotchStatus.waiting([asks]).tab == .agents)
+    #expect(NotchStatus.finished(run("r", at: 1)).tab == .agents)
+    #expect(NotchStatus.reviewing([]).tab == .mergeRequests)
+    #expect(NotchStatus.fixing([]).tab == .mergeRequests)
+    // Nothing of a tab's own: the card keeps the tab it had.
+    for status in [NotchStatus.recording(isSilent: false), .unreachable("x"), .paused, .polling, .needsYou, .idle] {
+        #expect(status.tab == nil)
+    }
+}
+
 @MainActor @Test func aPollShowsWhileItRunsAndAtLeastForAMoment() async {
     let menu = MenuModel(client: FakeAgent(current: nil), showPollFor: .milliseconds(40))
     menu.pollChanged(running: false)
@@ -175,4 +186,37 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
         let heard = await next.next()
         #expect(heard == (state == "1"))
     }
+}
+
+@Test func theAgentsTabListsWhoWaitsBeforeWhoWorks() {
+    func session(_ id: String, _ agent: String, _ status: OfficeStatus, in app: String? = nil) -> OfficeSession {
+        OfficeSession(
+            agent: agent, sessionId: id, cwd: "/w", status: status, activity: "", recentActions: [], startedAt: nil,
+            updatedAt: 1, pid: nil, room: "/w", roomName: "w", hostApp: app)
+    }
+    func ids(_ agents: NotchAgents) -> [String] { agents.sessions.map(\.sessionId) }
+    let t3 = "/Applications/T3 Code (Beta).app"
+    let sessions = [
+        session("works", "claude", .working), session("idles", "codex", .idle), session("claude", "claude", .waiting),
+        session("t3", "claude", .waiting, in: t3), session("gemini", "gemini", .waiting, in: "/Applications/Ghostty.app"),
+    ]
+    func asks(_ id: String, _ source: String) -> WaitingSession {
+        WaitingSession(id: id, source: source, title: "", kind: "question", detail: "", since: 0)
+    }
+    func shown(_ waiting: [WaitingSession]) -> [String] {
+        ids(NotchAgents(attention: AttentionDocument(generatedAt: 1, waiting: waiting), sessions: sessions))
+    }
+    // Nothing that waits is lost while the attention feed is behind or cannot be read.
+    #expect(ids(NotchAgents(attention: nil, sessions: sessions)) == ["claude", "t3", "gemini", "works"])
+    // Never the same one twice.
+    #expect(shown([asks("claude", "claude")]) == ["t3", "gemini", "works"])
+    let approved = AttentionDocument(generatedAt: 1, waiting: [asks("works", "claude")])
+    #expect(ids(NotchAgents(attention: approved, sessions: [sessions[0]])).isEmpty)
+    #expect(shown([asks("thread", "t3")]) == ["claude", "gemini", "works"])
+
+    // Four rows together, at most three of them waiting threads.
+    let waiting = (0..<5).map { asks("\($0)", "t3") }
+    let full = NotchAgents(attention: AttentionDocument(generatedAt: 1, waiting: waiting), sessions: sessions)
+    #expect(full.waiting.count == 3 && ids(full) == ["claude"])
+    #expect(NotchAgents(attention: nil, sessions: nil).isEmpty)
 }
