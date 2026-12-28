@@ -201,7 +201,8 @@ private struct MeetingDetail: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding([.horizontal, .top], 20)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
         .onChange(of: tab) { copied = nil }
     }
 
