@@ -14,6 +14,8 @@ export interface Transcript {
 }
 
 const MINUTE_MS = 60_000;
+/** It takes a fifth of the recording's length on an M5; a busy or older Mac needs longer. */
+const TIMEOUT_PER_SECOND_MS = 3_000;
 const SHORTEST_TIMEOUT_MS = 10 * MINUTE_MS;
 /** 16 kHz, mono, 16 bits. */
 const WAV_BYTES_PER_SECOND = 32_000;
@@ -70,7 +72,7 @@ export async function transcribe(input: {
       const model = ["-m", join(input.modelDir, SPEECH_MODEL.name), "-l", input.language];
       const silence = ["-sns", "--vad", "-vm", join(input.modelDir, VAD_MODEL.name)];
       await exec(input.cliPath, [...model, ...silence, "-np", "-oj", "-of", output, "-f", wav], {
-        timeoutMs: Math.max(seconds * 1000, SHORTEST_TIMEOUT_MS),
+        timeoutMs: Math.max(seconds * TIMEOUT_PER_SECOND_MS, SHORTEST_TIMEOUT_MS),
         ...stop,
       });
       text = formatTranscript(readFileSync(`${output}.json`, "utf8"));

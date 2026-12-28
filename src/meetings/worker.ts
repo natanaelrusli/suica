@@ -20,11 +20,11 @@ export interface MeetingWorkerDeps {
 }
 
 export interface MeetingWorker {
-  /** Queues the meetings again that a restart cut off; returns how many. */
-  recover(): number;
   tick(): void;
   idle(): Promise<void>;
 }
+
+const AFTER_CRASH_MS = 60_000;
 
 /** The meeting was deleted while it ran. */
 class Gone extends Error {}
@@ -40,6 +40,13 @@ function failureText(error: unknown, status: MeetingStatus): string {
 export function createMeetingWorker(deps: MeetingWorkerDeps): MeetingWorker {
   const { store, log } = deps;
   let running: Promise<void> | undefined;
+  let notBefore = 0;
+
+  /** Only the disk can fail here: wait before the next try, which may repeat an hour of work. */
+  const crashed = (error: unknown): void => {
+    notBefore = deps.now() + AFTER_CRASH_MS;
+    log.error("meetings crashed", { reason: error instanceof Error ? error.name : "unknown" });
+  };
 
   const run = async (queued: Meeting): Promise<void> => {
     const { id } = queued;
@@ -75,7 +82,7 @@ export function createMeetingWorker(deps: MeetingWorkerDeps): MeetingWorker {
       set({ status: "ready" });
       log.info("meeting minutes ready", { id });
     } catch (error) {
-      // A shutdown leaves the status as it is: `recover` queues the meeting at the next start.
+      // A shutdown leaves the status as it is, and the next start goes on from there.
       if (error instanceof Gone || deps.signal?.aborted === true) return;
       store.update(
         id,
@@ -92,38 +99,33 @@ export function createMeetingWorker(deps: MeetingWorkerDeps): MeetingWorker {
     }
   };
 
+  const next = (): Meeting | undefined => {
+    try {
+      // Nothing runs now and only this process runs meetings, so one that is still marked as running was cut off.
+      return store
+        .list()
+        .filter(({ status }) => ["queued", "transcribing", "summarizing"].includes(status))
+        .at(-1);
+    } catch (error) {
+      crashed(error);
+      return undefined;
+    }
+  };
+
   const tick = (): void => {
-    if (running !== undefined || deps.signal?.aborted === true) return;
-    const next = store
-      .list()
-      .filter((meeting) => meeting.status === "queued")
-      .at(-1);
-    if (next === undefined) return;
-    running = run(next).then(
-      () => {
+    if (running !== undefined || deps.signal?.aborted === true || deps.now() < notBefore) return;
+    const meeting = next();
+    if (meeting === undefined) return;
+    running = run(meeting)
+      .catch(crashed)
+      .finally(() => {
         running = undefined;
         tick();
-      },
-      (error: unknown) => {
-        // Only the disk can fail here. The next tick tries again: going on at once could spin.
-        running = undefined;
-        log.error("meeting crashed", {
-          id: next.id,
-          reason: error instanceof Error ? error.name : "unknown",
-        });
-      },
-    );
+      });
   };
 
   return {
     tick,
-    recover() {
-      const cut = store
-        .list()
-        .filter(({ status }) => status === "transcribing" || status === "summarizing");
-      for (const { id } of cut) store.update(id, { status: "queued" }, deps.now());
-      return cut.length;
-    },
     async idle() {
       while (running !== undefined) await running;
     },

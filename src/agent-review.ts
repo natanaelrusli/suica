@@ -1009,7 +1009,7 @@ export async function runToolless(
       model: deps.config.review.model,
       effort: "low",
       timeoutMinutes,
-      mode: "judge",
+      mode: purpose === "meeting" ? "minutes" : "judge",
     });
     if (result.tokens !== null) {
       deps.store.recordTokenUsage({ at: deps.now(), purpose, ...result.tokens });

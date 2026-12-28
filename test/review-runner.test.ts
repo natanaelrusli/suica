@@ -29,6 +29,11 @@ describe("buildInvocation", () => {
   });
 
   it("starts the judge without the user's settings, but a review with them", () => {
+    const minutes = buildInvocation("claude", "p", "/w", undefined, "low", "minutes").args;
+    expect(minutes.join(" ")).toContain("--tools  --permission-mode");
+    expect(minutes).toContain("--setting-sources");
+    // The prompt holds a whole meeting: deleting the meeting must not leave a copy in Claude's sessions.
+    expect(minutes).toContain("--no-session-persistence");
     const judge = buildInvocation("claude", "p", "/w", undefined, "low", "judge").args;
     expect(judge.slice(judge.indexOf("--setting-sources"))).toEqual(["--setting-sources", ""]);
     expect(buildInvocation("claude", "p", "/w").args).not.toContain("--setting-sources");

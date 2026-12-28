@@ -77,6 +77,8 @@ public protocol MeetingsClient: Sendable {
     func requestPermission() async -> Bool
     func start(at path: String) throws
     func stop()
+    /// The loudest sound just now, in dBFS (0 is the loudest); nil while nothing is being recorded.
+    func peak() -> Float?
 }
 
 /// Records meetings and follows what the agent makes of them.
@@ -93,8 +95,20 @@ public final class MeetingsModel {
     public private(set) var downloading = false
     public private(set) var permissionRefused = false
     public private(set) var errorText: String?
+    /// The microphone has heard nothing for a while: muted, or the wrong one.
+    public private(set) var isSilent = false
     /// From the press on Record until the recorder runs.
-    private var starting = false
+    public private(set) var starting = false
+    /// Called when a recording ended without the Owner, who sits in a meeting and does not look at the page.
+    @ObservationIgnored public var onStoppedByItself: (() -> Void)?
+    /// A quiet room is about -60 dBFS, talk across a table above -40.
+    private static let quiet: Float = -50
+    private static let silentAfter: TimeInterval = 30
+    /// Checks in a row, a second apart; a Mac that just woke up needs a moment.
+    private static let stillLimit = 5
+    @ObservationIgnored private var heardAt = Date.distantPast
+    @ObservationIgnored private var still = 0
+    @ObservationIgnored private var watch: Task<Void, Never>?
     @ObservationIgnored private let client: any MeetingsClient
     @ObservationIgnored private let recorder: any MeetingRecording
 
@@ -102,12 +116,29 @@ public final class MeetingsModel {
         self.client = client
         self.recorder = recorder
         recorder.onInterrupted = { [weak self] in
-            Task { @MainActor in
-                guard let self, self.recording != nil else { return }
-                await self.stop()
-                self.errorText = Copy.meetingInterrupted
-            }
+            Task { @MainActor in await self?.interrupted() }
         }
+    }
+
+    private func interrupted() async {
+        guard recording != nil else { return }
+        await stop()
+        errorText = Copy.meetingInterrupted
+        onStoppedByItself?()
+    }
+
+    /// Runs every second of a recording: is it still recording, and does it hear anything?
+    func check(now: Date) {
+        guard recording != nil else { return }
+        guard let peak = recorder.peak() else {
+            still += 1
+            if still == Self.stillLimit { Task { await interrupted() } }
+            return
+        }
+        still = 0
+        if peak > Self.quiet { heardAt = now }
+        let silent = now.timeIntervalSince(heardAt) >= Self.silentAfter
+        if isSilent != silent { isSilent = silent }
     }
 
     public var isWorking: Bool { meetings.contains { $0.state.isWorking } }
@@ -176,8 +207,14 @@ public final class MeetingsModel {
             errorText = Copy.meetingNotStarted
             return false
         }
+        let now = Date()
         recording = meeting
-        recordingSince = Date()
+        recordingSince = now
+        heardAt = now
+        still = 0
+        watch = Task { [weak self] in
+            while (try? await Task.sleep(for: .seconds(1))) != nil { self?.check(now: Date()) }
+        }
         return true
     }
 
@@ -195,6 +232,8 @@ public final class MeetingsModel {
         guard recording != nil else { return }
         recording = nil
         recordingSince = nil
+        isSilent = false
+        watch?.cancel()
         recorder.stop()
     }
 

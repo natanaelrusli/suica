@@ -73,7 +73,7 @@ describe("transcribe", () => {
     const args = calls[1]?.args.join(" ") ?? "";
     expect(args).toContain(`-m /models/${SPEECH_MODEL.name} -l id`);
     expect(args).toContain(`--vad -vm /models/${VAD_MODEL.name}`);
-    expect(calls[1]?.options.timeoutMs).toBe(SECONDS * 1000);
+    expect(calls[1]?.options.timeoutMs).toBe(3 * SECONDS * 1000);
     expect(readdirSync(dir)).toEqual(["audio.caf"]);
   });
 

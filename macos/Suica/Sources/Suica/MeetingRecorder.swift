@@ -12,6 +12,8 @@ final class MeetingRecorder: NSObject, MeetingRecording, AVAudioRecorderDelegate
 
     var onInterrupted: (() -> Void)?
     private var recorder: AVAudioRecorder?
+    /// Where the recording was at the last `peak`: it stands still when the recorder does.
+    private var position: TimeInterval = 0
     private var awake: (any NSObjectProtocol)?
 
     func requestPermission() async -> Bool { await AVCaptureDevice.requestAccess(for: .audio) }
@@ -19,8 +21,10 @@ final class MeetingRecorder: NSObject, MeetingRecording, AVAudioRecorderDelegate
     func start(at path: String) throws {
         let recorder = try AVAudioRecorder(url: URL(fileURLWithPath: path), settings: Self.settings)
         recorder.delegate = self
+        recorder.isMeteringEnabled = true
         guard recorder.record() else { throw CocoaError(.fileWriteUnknown) }
         self.recorder = recorder
+        position = 0
         awake = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled, .userInitiated], reason: "Recording a meeting")
     }
@@ -34,15 +38,25 @@ final class MeetingRecorder: NSObject, MeetingRecording, AVAudioRecorderDelegate
         awake = nil
     }
 
+    func peak() -> Float? {
+        guard let recorder, recorder.isRecording, recorder.currentTime > position else { return nil }
+        position = recorder.currentTime
+        recorder.updateMeters()
+        return recorder.peakPower(forChannel: 0)
+    }
+
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        Task { @MainActor in self.ended() }
+        let id = ObjectIdentifier(recorder)
+        Task { @MainActor in self.ended(id) }
     }
 
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: (any Error)?) {
-        Task { @MainActor in self.ended() }
+        let id = ObjectIdentifier(recorder)
+        Task { @MainActor in self.ended(id) }
     }
 
-    private func ended() {
-        if recorder != nil { onInterrupted?() }
+    /// Only the current recorder counts: the last one may still report its own end after a new one began.
+    private func ended(_ id: ObjectIdentifier) {
+        if let recorder, ObjectIdentifier(recorder) == id { onInterrupted?() }
     }
 }

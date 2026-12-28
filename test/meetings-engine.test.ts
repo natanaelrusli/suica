@@ -68,6 +68,24 @@ describe("speech model download", () => {
     expect(existsSync(join(dir, FILE.name))).toBe(true);
   });
 
+  it("starts over when a part file is longer than the model", async () => {
+    mkdirSync(dir);
+    const part = join(dir, `${FILE.name}.part`);
+    writeFileSync(part, `${BODY}${BODY}`);
+    let existed: boolean | undefined;
+    const { exec } = curl(BODY);
+    await downloadModels(
+      dir,
+      (...call) => {
+        existed = existsSync(part);
+        return exec(...call);
+      },
+      [FILE],
+    );
+    expect(existed).toBe(false);
+    expect(existsSync(join(dir, FILE.name))).toBe(true);
+  });
+
   it("keeps a part file when the connection breaks", async () => {
     mkdirSync(dir);
     writeFileSync(join(dir, `${FILE.name}.part`), "mod");

@@ -45,8 +45,6 @@ async function main(): Promise<void> {
   if (stale > 0) runtime.log.warn("agent fix confirms interrupted", { count: stale });
   const cleaned = cleanFixDirs(runtime.store, runtime.statePath);
   if (cleaned > 0) runtime.log.info("agent fix checkouts removed", { count: cleaned });
-  const cut = runtime.meetings.recover();
-  if (cut > 0) runtime.log.warn("meetings interrupted", { count: cut });
   tickEvery(runtime.meetings, REVIEW_TICK_MS, controller.signal);
   tickEvery(runtime.reviews, REVIEW_TICK_MS, controller.signal);
   tickEvery(runtime.fixes, REVIEW_TICK_MS, controller.signal);

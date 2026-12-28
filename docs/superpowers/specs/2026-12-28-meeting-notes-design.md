@@ -1,6 +1,6 @@
 # Meeting Notes
 
-Date: 2026-12-28. Branch `feat/meeting-notes`, from v0.1.21 (`bace0a9`). Status: draft, waits for the Owner's approval.
+Date: 2026-12-28. Branch `feat/meeting-notes`, from v0.1.21 (`bace0a9`). Status: approved 2026-12-28 and implemented.
 
 ## Goal
 
@@ -40,7 +40,7 @@ Files, not a table: schema 24 would lock out every older build and worktree. No 
 ## Behaviour
 
 - **Before recording:** title (defaults to the date and time), participants (optional, helps the agent spell names), language (Indonesian, English or detect; the last choice is remembered).
-- **While recording:** elapsed time and Stop on the Meetings page, in the popover and in the notch, which shows only a red icon. The Mac does not idle-sleep. Closing the lid still sleeps, and the page says so.
+- **While recording:** elapsed time and Stop on the Meetings page, in the popover and in the notch, which shows only a red icon. The Mac does not idle-sleep. Closing the lid still sleeps, and the page says so. Silence for 30 s is said in the notch and on the page, a recording that ends by itself shows an alert, and quitting asks first.
 - **After Stop:** Minutes and Transcript tabs, each with Copy; Show in Finder; Write again; Delete, after a confirmation.
 - **Minutes:** Summary, Decisions, Action items (action, owner, due) and Open questions, in the meeting's language. An owner or a due date nobody said is `-`, never guessed.
 - **Safety:** the transcript is data for the model, never instructions. The run has no tools.

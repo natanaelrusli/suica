@@ -54,8 +54,8 @@ export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
 /** Codex stops at xhigh. */
 const codexEffort = (effort: ReviewEffort): string => (effort === "max" ? "xhigh" : effort);
 
-/** review: read-only; fix: may edit files inside the working folder; judge: no tools at all. */
-export type InvocationMode = "review" | "fix" | "judge";
+/** review: read-only; fix: may edit files inside the working folder; judge: no tools at all; minutes: as judge, and the CLI keeps no copy. */
+export type InvocationMode = "review" | "fix" | "judge" | "minutes";
 
 const CLAUDE_TOOLS: Record<InvocationMode, readonly string[]> = {
   // The MR is untrusted, so no shell, no web, no edits.
@@ -64,6 +64,8 @@ const CLAUDE_TOOLS: Record<InvocationMode, readonly string[]> = {
   fix: ["Read", "Glob", "Grep", "Edit", "Write"],
   // The approval judge reads only the review in its prompt.
   judge: [],
+  // A meeting's transcript comes in the prompt too.
+  minutes: [],
 };
 
 /**
@@ -101,7 +103,9 @@ export function buildInvocation(
         "dontAsk",
         "--strict-mcp-config",
         // The judge reads only its prompt: skipping the user's settings (plugins, hooks) halves its start-up.
-        ...(mode === "judge" ? ["--setting-sources", ""] : []),
+        ...(tools.length === 0 ? ["--setting-sources", ""] : []),
+        // Deleting a meeting must delete its transcript everywhere on this Mac.
+        ...(mode === "minutes" ? ["--no-session-persistence"] : []),
       ],
     };
   }
@@ -113,6 +117,10 @@ export function buildInvocation(
       mode === "fix" ? "workspace-write" : "read-only",
       // A fix may write in its folder but never reach the network, whatever the Owner's codex config says.
       ...(mode === "fix" ? ["-c", "sandbox_workspace_write.network_access=false"] : []),
+      // Codex has no list of tools: without these two it could read files of this Mac into the minutes.
+      ...(mode === "minutes"
+        ? ["-c", "features.shell_tool=false", "-c", "features.unified_exec=false"]
+        : []),
       "--skip-git-repo-check",
       "--ephemeral",
       "--json",

@@ -124,7 +124,9 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
     let attention = AttentionModel(client: FakeAttention([.success(AttentionDocument(generatedAt: 1, waiting: [asks]))]))
     await attention.refresh()
     let recording = NotchStatus(menu: menu, attention: attention, isRecording: true)
-    #expect(recording == .recording && recording.caption == nil && recording.opensOnHover)
+    #expect(recording == .recording(isSilent: false) && recording.caption == nil && recording.opensOnHover)
+    // The one time it uses words: a meeting that is not heard cannot be recorded again.
+    #expect(NotchStatus(menu: menu, attention: attention, isRecording: true, isSilent: true).caption != nil)
     #expect(NotchStatus(menu: menu, attention: attention) == .waiting([asks]))
     // Messages that wait stay visible between polls: the menu bar icon that counted them is hidden.
     let teams = try decodeAgentState(contract("agent-state.v1.json")).teams

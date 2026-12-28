@@ -52,7 +52,7 @@ final class NotchController {
     var hidesMenuBarIcon: Bool { state.hidesMenuBarIcon }
 
     private var status: NotchStatus {
-        NotchStatus(menu: model, attention: attention, isRecording: meetings.recording != nil)
+        NotchStatus(menu: model, attention: attention, isRecording: meetings.recording != nil, isSilent: meetings.isSilent)
     }
 
     init(
@@ -245,7 +245,7 @@ struct NotchView: View {
     @Environment(\.motionLevel) private var motion
 
     private var status: NotchStatus {
-        NotchStatus(menu: model, attention: attention, isRecording: meetings.recording != nil)
+        NotchStatus(menu: model, attention: attention, isRecording: meetings.recording != nil, isSilent: meetings.isSilent)
     }
     private var running: [RunningReview] { model.state?.agentReview?.allRunning ?? [] }
     private var fixing: [RunningFix] { model.state?.runningFixes ?? [] }
@@ -341,9 +341,11 @@ struct NotchView: View {
         if wings {
             HStack(spacing: 5) {
                 switch status {
-                case .recording:
+                case .recording(let isSilent):
                     // Still, also with full motion: it may stay for hours.
-                    Image(systemName: "record.circle").foregroundStyle(.red).accessibilityLabel(Copy.recordingMeeting)
+                    Image(systemName: isSilent ? "mic.slash.fill" : "record.circle")
+                        .foregroundStyle(isSilent ? .yellow : .red)
+                        .accessibilityLabel(isSilent ? Copy.meetingSilent : Copy.recordingMeeting)
                 case .waiting(let sessions):
                     LoopingSymbol(name: "hand.raised.fill", color: .orange, loop: pulse)
                         .accessibilityElement()

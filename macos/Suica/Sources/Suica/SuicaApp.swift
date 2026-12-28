@@ -187,6 +187,7 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
         // macOS quits an app whose menu bar icon goes away, also when it only makes room for the notch panel. A real
         // quit comes from `quit()` or, from the Dock, a logout or a script, as an Apple event.
         if !requested, NotchController.shared?.hidesMenuBarIcon == true { return .terminateCancel }
+        if Self.meetings?.recording != nil, !Self.quitsRecording() { return .terminateCancel }
         guard let documents = Self.documents, !documents.unsavedPaths.isEmpty else { return .terminateNow }
         guard !asking else { return .terminateCancel }
         asking = true
@@ -198,6 +199,16 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
             NSApp.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater
+    }
+
+    private static func quitsRecording() -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = Copy.quitWhileRecording
+        alert.informativeText = Copy.quitWhileRecordingDetail
+        alert.addButton(withTitle: Copy.keepRecording)  // first: Return
+        alert.addButton(withTitle: Copy.stopAndQuit)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     /// Here, not where the quit is asked for: a quit the Owner takes back must not end the recording.
@@ -388,6 +399,15 @@ struct SuicaApp: App {
         let meetingsModel = MeetingsModel(client: meetingsClient, recorder: MeetingRecorder())
         _meetings = State(initialValue: meetingsModel)
         LinkDelegate.meetings = meetingsModel
+        meetingsModel.onStoppedByItself = {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = Copy.meetingInterruptedTitle
+            alert.informativeText = Copy.meetingInterrupted
+            alert.addButton(withTitle: Copy.ok)
+            alert.runModal()
+        }
         Task { @MainActor in await meetingsModel.recover() }
         // Documents reads the Plan folders, so both share one PlansModel.
         let plansModel = PlansModel(store: UserDefaults.standard)
@@ -401,11 +421,12 @@ struct SuicaApp: App {
             client: updatesClient, store: UserDefaults.standard, now: Date.init,
             relaunch: { applied in
                 let unsaved = documentsModel.unsavedPaths
-                if unsaved.isEmpty { return relaunchAfterUpdate(applied) }
+                let isRecording = meetingsModel.recording != nil
+                if unsaved.isEmpty, !isRecording { return relaunchAfterUpdate(applied) }
                 NSApp.activate()
                 let alert = NSAlert()
-                alert.messageText = Copy.installNeedsSavedDocuments
-                alert.informativeText = Copy.unsavedQuitMessage(count: unsaved.count)
+                alert.messageText = isRecording ? Copy.installNeedsNoRecording : Copy.installNeedsSavedDocuments
+                if !unsaved.isEmpty { alert.informativeText = Copy.unsavedQuitMessage(count: unsaved.count) }
                 alert.addButton(withTitle: Copy.ok)
                 alert.runModal()
                 return false

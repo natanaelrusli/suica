@@ -35,6 +35,8 @@ private let engine = reply(
         self.path = path
     }
     func stop() { stops += 1 }
+    var level: Float? = -20
+    func peak() -> Float? { level }
 }
 
 @MainActor private func make(
@@ -111,6 +113,38 @@ private func commands(_ runner: FakeRunner) async -> [String] {
     while model.errorText != Copy.meetingInterrupted, ContinuousClock.now < deadline { await Task.yield() }
     #expect(await commands(runner).contains("finish a"))
     #expect(model.errorText == Copy.meetingInterrupted)
+}
+
+@MainActor @Test func aMicrophoneThatHearsNothingIsReported() async throws {
+    let (model, _, recorder) = make([created])
+    #expect(await model.start(title: "x", participants: "", language: "id"))
+    let since = try #require(model.recordingSince)
+    recorder.level = -90
+    model.check(now: since + 29)
+    #expect(!model.isSilent)
+    model.check(now: since + 30)
+    #expect(model.isSilent)
+    recorder.level = -20
+    model.check(now: since + 31)
+    #expect(!model.isSilent)
+}
+
+@MainActor @Test func aRecorderThatStandsStillIsAnInterruption() async throws {
+    let shown = reply(#"{"status":"ok","meeting":\#(record("a", "queued"))}"#)
+    let (model, _, recorder) = make([created, queued, list(record("a", "queued")), engine, shown])
+    var told = 0
+    model.onStoppedByItself = { told += 1 }
+    #expect(await model.start(title: "x", participants: "", language: "id"))
+    recorder.level = nil
+    for second in 1...4 { model.check(now: Date() + Double(second)) }
+    // A Mac that just woke up needs a moment.
+    recorder.level = -20
+    model.check(now: Date())
+    recorder.level = nil
+    for second in 1...5 { model.check(now: Date() + Double(second)) }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while told == 0, ContinuousClock.now < deadline { await Task.yield() }
+    #expect(told == 1 && model.recording == nil && model.errorText == Copy.meetingInterrupted)
 }
 
 @MainActor @Test func recoverFinishesARecordingLeftByAnEarlierRun() async throws {

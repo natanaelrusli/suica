@@ -69,6 +69,7 @@ struct MeetingsView: View {
                 .padding(8)
                 .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
+            if model.isSilent { NoticeBox(text: Copy.meetingSilent, tint: .orange, closable: false) }
             if let error = model.errorText { NoticeBox(text: error, tint: .red, onClose: model.dismissError) }
             if let engine = model.engine, !engine.isReady { SpeechSetup(model: model, engine: engine) }
         }
@@ -312,6 +313,8 @@ struct NewMeetingSheet: View {
             Label(Copy.meetingConsent, systemImage: "person.2.wave.2").font(.callout).foregroundStyle(.secondary)
             HStack {
                 Button(Copy.cancel, role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    // It could not take back a recording that is about to begin.
+                    .disabled(model.starting)
                 Spacer()
                 Button {
                     Task {

@@ -85,6 +85,8 @@ export async function downloadModels(
     const target = join(dir, file.name);
     const part = `${target}.part`;
     if (sizeOf(target) === file.bytes) continue;
+    // Two downloads at once can write too much, which no continuing repairs.
+    if (sizeOf(part) > file.bytes) rmSync(part);
     // curl answers a request to continue a complete file with an error.
     if (sizeOf(part) !== file.bytes) {
       const only = ["--proto", "=https", "--proto-redir", "=https"];
