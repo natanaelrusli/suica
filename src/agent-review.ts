@@ -623,7 +623,7 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
       row.id,
       ["queued"],
       "running",
-      { startedAt: baseDeps.now() },
+      { startedAt: baseDeps.now(), detail: "" },
       baseDeps.now(),
     )
   ) {

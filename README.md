@@ -99,7 +99,7 @@ make release                     # build, pack, sign, verify, then gh release cr
 DRY_RUN=1 make release           # the same without publishing; prints the gh command
 ```
 
-**Status:** the updater is inert until the real public key is committed: `src/update-key.ts` holds a placeholder, so every check reports unavailable. The whole path (keygen, a real release, check, apply and the app swap) has not been exercised end to end on a real release. Install the first updater-capable build by hand with `make update-app`.
+The public key in `src/update-key.ts` is the one releases are signed with; `make release` stops when the private key does not match it.
 
 ### Everyday commands
 

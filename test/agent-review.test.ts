@@ -858,6 +858,25 @@ describe("runAgentReview", () => {
       expect(h.db.nextQueuedAgentReview(NOW)?.id).toBe(queued.id);
     });
 
+    it("stops saying that it waits once the next try runs", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const failing = cloneFailing(h, 1, "fatal: early EOF");
+      const details: (string | undefined)[] = [];
+      const exec: typeof failing = (...args) => {
+        details.push(h.db.getAgentReview(queued.id)?.detail);
+        return failing(...args);
+      };
+      await runAgentReview({ ...h.deps, retryDelaysMs: [], exec }, queued);
+      const waiting = h.db.getAgentReview(queued.id);
+      expect(waiting?.detail).toContain("Waiting to try again");
+      details.length = 0;
+      if (waiting !== undefined)
+        await runAgentReview({ ...h.deps, retryDelaysMs: [], exec }, waiting);
+      expect(details.length).toBeGreaterThan(0);
+      expect(new Set(details)).toEqual(new Set([""]));
+    });
+
     it("gives up on a clone that kept failing for a day", async () => {
       const h = harness();
       const exec = cloneFailing(h, 999, "fatal: early EOF");
