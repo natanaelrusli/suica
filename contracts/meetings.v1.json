@@ -34,10 +34,24 @@
     },
     "finish": "suica meetings finish <id> --json -> {status:'ok',meeting}; recording to queued, refused without audio",
     "retry": "suica meetings retry <id> --json -> {status:'ok',meeting}; failed or ready to queued, keeps a finished transcript",
-    "delete": "suica meetings delete <id> --json -> {status:'ok'}; refused while transcribing or summarizing"
+    "delete": "suica meetings delete <id> --json -> {status:'ok'}; refused while transcribing or summarizing",
+    "engine": {
+      "syntax": "suica meetings engine --json",
+      "success": {
+        "status": "ok",
+        "engine": {
+          "cliPath": "path of whisper-cli, or null when not installed",
+          "modelReady": "boolean",
+          "downloadedBytes": "integer",
+          "totalBytes": "integer"
+        }
+      }
+    },
+    "download": "suica meetings download --json -> as engine once both models are in place, which can take many minutes; continues a stopped download"
   },
   "errors": {
     "bad-request": { "status": "bad-request", "message": "string" },
-    "missing": { "status": "not-found", "message": "meeting not found" }
+    "missing": { "status": "not-found", "message": "meeting not found" },
+    "download": { "status": "error", "message": "string" }
   }
 }

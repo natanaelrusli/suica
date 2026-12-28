@@ -1,6 +1,9 @@
 import { statSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { defaultConfigPath, defaultStatePath, loadConfig } from "../config.ts";
+import { defaultExec } from "../exec.ts";
+import { errorMessage } from "../util.ts";
+import { downloadModels, engineStatus } from "./engine.ts";
 import { createMeetingStore, meetingInputSchema } from "./store.ts";
 import type { Meeting, MeetingStore } from "./store.ts";
 
@@ -62,6 +65,15 @@ function act(store: MeetingStore, action: string, meeting: Meeting): Reply {
   }
 }
 
+async function engine(dir: string, download: boolean): Promise<Reply> {
+  try {
+    if (download) await downloadModels(dir, defaultExec);
+    return { status: "ok", engine: engineStatus(dir) };
+  } catch (error) {
+    return { status: "error", message: errorMessage(error) };
+  }
+}
+
 /** `suica meetings … --json`; undefined for a command it does not know. */
 export async function meetingsCommand(
   argv: readonly string[],
@@ -75,6 +87,8 @@ export async function meetingsCommand(
   if (argv.length === 3 && action === "create") reply = create(store, await readStdin());
   else if (argv.length === 3 && action === "list") {
     reply = { status: "ok", meetings: store.list() };
+  } else if (argv.length === 3 && (action === "engine" || action === "download")) {
+    reply = await engine(join(dirname(statePath), "whisper"), action === "download");
   } else if (
     argv.length === 4 &&
     id !== undefined &&
