@@ -10,6 +10,7 @@ import {
   queueAutomaticReviews,
   resolvedNote,
   runJudge,
+  runToolless,
 } from "./agent-review.ts";
 import { createApprovalRecheck } from "./approval-recheck.ts";
 import type { ReviewWorker } from "./agent-review.ts";
@@ -50,6 +51,11 @@ import { createTeamsGateway } from "./teams/gateway.ts";
 import { createTeamsService } from "./teams/service.ts";
 import type { TeamsService } from "./teams/service.ts";
 import { defaultTemplatesPath, loadTemplates } from "./teams/templates.ts";
+import { engineStatus } from "./meetings/engine.ts";
+import { createMeetingStore } from "./meetings/store.ts";
+import { transcribe } from "./meetings/transcribe.ts";
+import { createMeetingWorker } from "./meetings/worker.ts";
+import type { MeetingWorker } from "./meetings/worker.ts";
 
 export interface Runtime {
   readonly config: Config;
@@ -63,12 +69,15 @@ export interface Runtime {
   readonly fixes: ReviewWorker;
   /** Learns Lessons from findings; the daemon ticks it after each poll. */
   readonly lessons: LessonLearner;
+  /** Transcribes recorded meetings and has their minutes written; only the daemon ticks it. */
+  readonly meetings: MeetingWorker;
   /** The state database's path; Agent Fix checkouts live beside it. */
   readonly statePath: string;
   poll(): Promise<PollStatus>;
 }
 
 const MS_PER_SECOND = 1000;
+const MINUTES_TIMEOUT_MINUTES = 10;
 
 function defaultTeamsCommand(): string {
   return join(homedir(), ".config", "teams-mcp", "run.sh");
@@ -196,6 +205,35 @@ export function createRuntime(configPath: string, signal?: AbortSignal): Runtime
     ...(signal === undefined ? {} : { signal }),
   });
 
+  const meetingStore = createMeetingStore(statePath);
+  const modelDir = join(dirname(statePath), "whisper");
+  const stop = signal === undefined ? {} : { signal };
+  const meetings = createMeetingWorker({
+    store: meetingStore,
+    engine: () => engineStatus(modelDir),
+    transcribe: ({ id, language }, cliPath) =>
+      transcribe({
+        audio: meetingStore.path(id, "audio.caf"),
+        wav: meetingStore.path(id, "audio.wav"),
+        language,
+        cliPath,
+        modelDir,
+        exec: defaultExec,
+        ...stop,
+      }),
+    write: (prompt) =>
+      runToolless(
+        { store, config, exec: defaultExec, now: Date.now, ...stop },
+        prompt,
+        "meeting",
+        MINUTES_TIMEOUT_MINUTES,
+      ),
+    keepAwake,
+    now: Date.now,
+    log,
+    ...stop,
+  });
+
   const deps: PollDeps = {
     fetchSnapshot: () => fetchSnapshot(run),
     lookupPerson: (username) => fetchPerson(glabRest(config.gitlab), username),
@@ -243,6 +281,7 @@ export function createRuntime(configPath: string, signal?: AbortSignal): Runtime
     reviews,
     fixes,
     lessons,
+    meetings,
     statePath,
     poll: () => pollOnce(deps),
   };
