@@ -95,8 +95,10 @@ describe("suica meetings", () => {
       expect(created.status).toBe("ok");
       const { id } = created.meeting;
       expect(cli(["finish", id])).toMatchObject({ status: "no-audio" });
-      writeFileSync(created.audioPath, "audio");
+      // The recorder makes the file readable for everyone.
+      writeFileSync(created.audioPath, "audio", { mode: 0o644 });
       expect(cli(["finish", id])).toMatchObject({ status: "ok", meeting: { status: "queued" } });
+      expect(statSync(created.audioPath).mode & 0o777).toBe(0o600);
       expect(cli(["retry", id])).toMatchObject({ status: "bad-request" });
       store.write(id, "transcript.txt", "[00:00:00] Halo");
       expect(cli(["show", id])).toMatchObject({

@@ -2,8 +2,8 @@ import Charts
 import SuicaCore
 import SwiftUI
 
-/// The health of the SSD and battery, then how hard this Mac is working: CPU, memory, disk, network, battery and heat, and the processes
-/// using the most. It samples every two seconds while it is on screen and keeps nothing after.
+/// The health of the SSD and battery, then how hard this Mac is working: CPU, memory, disk, network,
+/// battery and heat, and the processes using the most. It samples every two seconds while it is on screen and keeps nothing after.
 struct SystemView: View {
     @State private var model = SystemModel()
     @State private var wide = false

@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { chmodSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defaultConfigPath, defaultStatePath, loadConfig } from "../config.ts";
 import { defaultExec } from "../exec.ts";
@@ -52,7 +52,9 @@ function act(store: MeetingStore, action: string, meeting: Meeting): Reply {
       };
     case "finish":
       if (status !== "recording") return bad("this meeting is not being recorded");
-      return hasAudio(audio) ? queue(store, meeting) : { status: "no-audio" };
+      if (!hasAudio(audio)) return { status: "no-audio" };
+      chmodSync(audio, 0o600);
+      return queue(store, meeting);
     case "retry":
       if (status !== "failed" && status !== "ready") return bad("this meeting is not finished");
       return queue(store, meeting);
