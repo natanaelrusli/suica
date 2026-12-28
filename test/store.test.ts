@@ -427,4 +427,17 @@ describe("agent review activity", () => {
     expect(store.getAgentReview(id)?.activity).toEqual([]);
     store.close();
   });
+
+  it("does not queue a finished review again while another review of the MR is open", () => {
+    const store = openStore(tempDb());
+    const retry = { at: NOW, detail: "", lostRun: true };
+    const id = store.queueAgentReview("g/p!1", "auto", NOW) ?? 0;
+    store.transitionAgentReview(id, ["queued"], "ready", {}, NOW);
+    const newer = store.queueAgentReview("g/p!1", "auto", NOW) ?? 0;
+    store.queueAgentReview("g/p!2", "auto", NOW);
+    expect(store.requeueAgentReview(id, NOW, retry)).toBe(false);
+    store.transitionAgentReview(newer, ["queued"], "failed", {}, NOW);
+    expect(store.requeueAgentReview(id, NOW, retry)).toBe(true);
+    store.close();
+  });
 });

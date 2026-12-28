@@ -519,6 +519,23 @@ describe("buildReviewList once you approved", () => {
     expect(list("UNREVIEWED")?.changedSinceReview).toEqual({ code: true, description: false });
     expect(list("APPROVED")?.changedSinceReview).toBeNull();
   });
+
+  it("marks an MR the agent approved as changed after a push, so its re-review can be started", () => {
+    const [row] = buildReviewList(
+      snapshot({
+        reviewRequested: [mr(9, { headSha: "sha-9-b", reviewers: [reviewer("me", "APPROVED")] })],
+      }),
+      new Map([["g/p!9", { ...POSTED_NINE, headSha: "sha-9-a" }]]),
+      new Map([["g/p!9", { ...POSTED_NINE, headSha: "sha-9-a" }]]),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new Set(["g/p!9"]),
+    ).mergeRequests;
+    expect(row?.changedSinceReview).toEqual({ code: true, description: false });
+  });
 });
 
 describe("changedSinceReview", () => {

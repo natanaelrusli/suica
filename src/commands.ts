@@ -446,6 +446,7 @@ async function reviewsJson(): Promise<number> {
       config.review.approveWhen,
       (key) => isWatched(key, choices, config),
       repeatLookup(config.lessons.enabled, store.lessons),
+      store.agentApprovedKeys(),
     );
     process.stdout.write(`${JSON.stringify(document)}\n`);
     return 0;
@@ -560,6 +561,8 @@ async function reviewCommand(argv: readonly string[]): Promise<number> {
         graphql: glabRunner(config.gitlab),
         post: glabPost(config.gitlab),
         postJson: glabPostJson(config.gitlab),
+        notifier: createNotifier(),
+        alerts: loadAlerts(config.teams.templatesPath ?? defaultTemplatesPath()),
       },
       id,
       mode,

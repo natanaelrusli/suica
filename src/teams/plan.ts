@@ -206,7 +206,11 @@ export function planTeams(input: PlanInput): TeamsPlan {
   }
 
   for (const mr of snapshot.reviewRequested) {
-    if (mr.draft) continue;
+    if (mr.draft) {
+      // Kept as it is, so what was announced before the draft is not announced again after it.
+      if (state.rounds.has(mr.key)) keepRounds.push(mr.key);
+      continue;
+    }
     keepRounds.push(mr.key);
     const myState = myReviewState(snapshot, mr);
     const myNotes = mr.notes.filter(
@@ -236,6 +240,10 @@ export function planTeams(input: PlanInput): TeamsPlan {
     let round = existing;
     if (myState !== existing.myState || myNotes !== existing.myNotes) {
       round = { ...existing, myState, myNotes, changedAt: now };
+      if (existing.myState === APPROVED && myState !== APPROVED) {
+        // The approval was taken back, by the agent or a push: the next one is news again.
+        round = { ...round, noticedState: UNREVIEWED };
+      }
       if (myState === UNREVIEWED && existing.myState !== UNREVIEWED) {
         // A new Review Request after an earlier review: do not announce the old comments again.
         round = { ...round, noticedState: UNREVIEWED, noticedNotes: myNotes };
@@ -252,7 +260,13 @@ export function planTeams(input: PlanInput): TeamsPlan {
     const held = posted?.rereview === true && !reapproved;
     let pending = posted !== undefined && posted.id > (round.announcedReview ?? 0);
     const approvedFirst = posted?.approved === true && !posted.rereview;
-    if (live && pending && round.myState === APPROVED && (held || approvedFirst)) {
+    // An approval already announced was given to older commits: it says nothing about this review.
+    const approvedNow = round.myState === APPROVED && round.noticedState !== APPROVED;
+    if (
+      live &&
+      pending &&
+      ((held && approvedNow) || (approvedFirst && round.myState === APPROVED))
+    ) {
       // Approved: the approval notice is the one chat about this review; its findings are moot.
       round = { ...round, announcedReview: posted.id };
       pending = false;
@@ -261,7 +275,10 @@ export function planTeams(input: PlanInput): TeamsPlan {
       posted !== undefined &&
       (held
         ? now - posted.postedAt >= REREVIEW_NOTICE_QUIET_MS
-        : round.myNotes > round.noticedNotes || now - posted.postedAt >= config.noticeDebounceMs);
+        : // At once with the approval it announces, or that would be a chat of its own.
+          (reapproved && approvedNow) ||
+          round.myNotes > round.noticedNotes ||
+          now - posted.postedAt >= config.noticeDebounceMs);
     if (live && posted !== undefined && pending && due) {
       intents.push({
         dedupeKey: `findings:${posted.id}`,
@@ -295,7 +312,8 @@ export function planTeams(input: PlanInput): TeamsPlan {
     const waiting = pending && !due && variant !== "notice.approved";
     if (live && variant !== undefined && settled && !waiting) {
       intents.push({
-        dedupeKey: `notice:${mr.key}:${myState}:${myNotes}`,
+        // The head tells an approval from one given before a push, without a note in between.
+        dedupeKey: `notice:${mr.key}:${myState}:${myNotes}${variant === "notice.approved" ? `:${mr.headSha ?? ""}` : ""}`,
         kind: "notice",
         variant,
         mr: intentMr(mr),

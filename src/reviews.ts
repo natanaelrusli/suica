@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { RereviewWaitingJson } from "./agent-rereview.ts";
-import { UNREVIEWED } from "./domain.ts";
+import { APPROVED, UNREVIEWED } from "./domain.ts";
 import type { MergeRequest, Person, Pipeline, Reviewer, Snapshot } from "./domain.ts";
 import { isGeneratedFile } from "./generated-files.ts";
-import { FetchFailure } from "./gitlab.ts";
+import { fetchCurrentUsername, FetchFailure } from "./gitlab.ts";
 import type { GraphqlRunner, PostRunner, RestRunner } from "./gitlab.ts";
 import { approves } from "./approval-judge.ts";
 import { extractFindings, uniqueFindingNumbers } from "./inline-review.ts";
@@ -138,7 +138,7 @@ export interface ReviewSummaryJson {
    * Set when the newest posted-or-discarded Agent Review was posted, the MR's head or description
    * differs from what it read, and no review is open (queued, running, ready or posting). A base
    * without a description hash (reviewed before the hash was kept) compares the head only. Null
-   * once you approved the MR.
+   * once you approved the MR by hand.
    */
   readonly changedSinceReview: ChangedSinceReviewJson | null;
   /**
@@ -153,9 +153,9 @@ export interface ReviewSummaryJson {
    */
   readonly readyToApprove: boolean;
   /**
-   * Why no automatic Agent Re-review ran yet although the head moved past the last posted Agent
+   * Why no automatic Agent Re-review ran yet although the head moved past the last Agent
    * Review: `waiting` until `dueAt` (epoch milliseconds, `review.rereviewAfterMinutes` after the
-   * last push), `daily-cap` (`review.maxPerDay` reached), `approved` (never re-reviewed) or
+   * last push), `daily-cap` (`review.maxPerDay` reached), `approved` (by hand, never re-reviewed) or
    * `draft`. Null otherwise, and when `review.auto` is off.
    */
   readonly rereviewWaiting: RereviewWaitingJson | null;
@@ -275,6 +275,23 @@ export function changedSinceReview(
   return code || description ? { code, description } : null;
 }
 
+/**
+ * True when the Owner's approval of the MR is their own: the agent, which approves as the Owner,
+ * never approved it (`Store.agentApprovedKeys`).
+ */
+// shortcut: an MR the agent approved once always counts as the agent's, also when the Owner took
+// that back and approved by hand; keep who approved per approval if the extra re-reviews matter
+export function approvedByHand(
+  mr: Pick<MergeRequest, "key" | "reviewers">,
+  me: Person,
+  agentApproved: ReadonlySet<string>,
+): boolean {
+  return (
+    !agentApproved.has(mr.key) &&
+    mr.reviewers.some((each) => each.username === me.username && each.state === APPROVED)
+  );
+}
+
 /** Pure: see `ReviewSummaryJson.readyToApprove`. */
 export function readyToApprove(
   mr: Pick<MergeRequest, "headSha" | "descriptionSha" | "reviewers">,
@@ -299,6 +316,7 @@ export function buildReviewList(
   approveWhen: ApproveWhen = "minor",
   watched: (key: string) => boolean = () => true,
   repeats?: RepeatLookup,
+  agentApproved: ReadonlySet<string> = new Set(),
 ): ReviewListJson {
   const shown = snapshot.reviewRequested.flatMap((mr) => {
     const latest = agentReviews.get(mr.key);
@@ -335,9 +353,6 @@ export function buildReviewList(
     }),
     mergeRequests: snapshot.reviewRequested.map((mr) => {
       const latest = agentReviews.get(mr.key);
-      const approvedByMe = mr.reviewers.some(
-        (each) => each.username === snapshot.me.username && each.state === "APPROVED",
-      );
       return {
         key: mr.key,
         title: mr.title,
@@ -348,8 +363,10 @@ export function buildReviewList(
         reviewers: mr.reviewers,
         agentReview:
           latest === undefined ? null : toAgentReviewJson(latest, repeatsById.get(latest.id)),
-        // Once you approved, a change is yours to look at; the list stops offering a re-review.
-        changedSinceReview: approvedByMe ? null : changedSinceReview(mr, latest, bases.get(mr.key)),
+        // Once you approved by hand, a change is yours to look at; no re-review is offered.
+        changedSinceReview: approvedByHand(mr, snapshot.me, agentApproved)
+          ? null
+          : changedSinceReview(mr, latest, bases.get(mr.key)),
         agentReviewPosted: bases.get(mr.key)?.status === "posted",
         readyToApprove: readyToApprove(mr, snapshot.me, latest, bases.get(mr.key), approveWhen),
         rereviewWaiting: rereviewWaiting.get(mr.key) ?? null,
@@ -895,7 +912,9 @@ const HTTP_CONFLICT = 409;
 
 /**
  * Approves the MR as the Owner, only at `sha`: GitLab answers 409 when the source branch moved
- * since the Owner loaded it, so a push the Owner has not seen is never approved.
+ * since the Owner loaded it, so a push the Owner has not seen is never approved. A call that timed
+ * out counts as failed even if it worked: the Owner may have approved by hand while it waited, and
+ * taking that for the agent's would let a re-review withdraw it.
  */
 export async function approveMergeRequest(
   deps: { readonly post: PostRunner; readonly log: Logger },
@@ -916,6 +935,124 @@ export async function approveMergeRequest(
     return "failed";
   }
   return "approved";
+}
+
+const approvalsSchema = z.object({
+  user_has_approved: z.boolean(),
+  approved_by: z.array(
+    z.object({
+      approved_at: z.string().nullish(),
+      user: z.object({ username: z.string() }),
+    }),
+  ),
+});
+
+/**
+ * The agent records its approval as soon as GitLab has answered. Older versions resolved the threads
+ * first: 0.4 to 17 seconds after GitLab's `approved_at` in 120 approvals. The other side allows for
+ * clocks that differ.
+ */
+const RECORDED_WITHIN_MS = 60_000;
+const CLOCK_SKEW_MS = 10_000;
+
+/**
+ * Whose approval the MR has now, of the two that approve as the Owner. GitLab shows both alike, so
+ * only one given just before a time in `recordedAt` (`Store.agentApprovalTimes`) is the agent's.
+ */
+async function standingApproval(
+  deps: { readonly rest: RestRunner; readonly log: Logger },
+  key: string,
+  recordedAt: readonly number[],
+): Promise<"none" | "agent" | "owner"> {
+  const parts = parseMrKey(key);
+  if (parts === undefined) throw new Error("bad MR key");
+  const approvals = approvalsSchema.parse(
+    await deps.rest(
+      `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`,
+    ),
+  );
+  if (!approvals.user_has_approved) return "none";
+  const me = await fetchCurrentUsername(deps.rest);
+  const mine = approvals.approved_by.find((each) => each.user.username === me);
+  // NaN, so never the agent's, when GitLab does not say.
+  const approvedAt = Date.parse(mine?.approved_at ?? "");
+  if (
+    recordedAt.some(
+      (at) => approvedAt >= at - RECORDED_WITHIN_MS && approvedAt <= at + CLOCK_SKEW_MS,
+    )
+  ) {
+    return "agent";
+  }
+  deps.log.info("approval counts as the owner's", {
+    mr_key: key,
+    approved_at: mine?.approved_at ?? null,
+  });
+  return "owner";
+}
+
+/**
+ * True when the approval the agent gave the MR earlier is there now: GitLab refuses to approve twice
+ * with the same answer as any other refusal. False when it cannot be read. Never throws.
+ */
+export async function agentApprovalStands(
+  deps: { readonly rest: RestRunner; readonly log: Logger },
+  key: string,
+  recordedAt: readonly number[],
+): Promise<boolean> {
+  if (recordedAt.length === 0) return false;
+  try {
+    return (await standingApproval(deps, key, recordedAt)) === "agent";
+  } catch (error) {
+    deps.log.warn("approval not read", {
+      mr_key: key,
+      reason: error instanceof Error ? error.name : "unknown",
+    });
+    return false;
+  }
+}
+
+/** `kept`: there is no approval, or it is not known to be the agent's. */
+export type WithdrawOutcome = "withdrawn" | "kept" | "failed";
+
+/**
+ * Takes back the approval the agent gave as the Owner; the Owner's own stays. `withdrawn` only when
+ * GitLab shows the approval gone. Never throws.
+ */
+export async function withdrawApproval(
+  deps: { readonly rest: RestRunner; readonly post: PostRunner; readonly log: Logger },
+  key: string,
+  recordedAt: readonly number[],
+): Promise<WithdrawOutcome> {
+  const parts = parseMrKey(key);
+  if (parts === undefined || recordedAt.length === 0) return "kept";
+  const failed = (step: string, error: unknown): void => {
+    deps.log.warn("approval not withdrawn", {
+      mr_key: key,
+      step,
+      reason: error instanceof Error ? error.name : "unknown",
+    });
+  };
+  try {
+    if ((await standingApproval(deps, key, recordedAt)) !== "agent") return "kept";
+  } catch (error) {
+    failed("read", error);
+    return "failed";
+  }
+  try {
+    await deps.post(
+      `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/unapprove`,
+      {},
+    );
+  } catch (error) {
+    // A timeout or an unexpected answer may still have worked: the read below decides.
+    failed("unapprove", error);
+  }
+  try {
+    return (await standingApproval(deps, key, recordedAt)) === "agent" ? "failed" : "withdrawn";
+  } catch (error) {
+    failed("verify", error);
+    return "failed";
+  }
 }
 
 /** Discussions the Owner started on one MR, a page at a time. */

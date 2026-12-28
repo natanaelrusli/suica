@@ -221,7 +221,7 @@ describe("review notices (flow C)", () => {
     const settled = plan({ snapshot: current, state: withRound(round()) });
     expect(settled.intents).toEqual([
       {
-        dedupeKey: "notice:g/p!7:APPROVED:0",
+        dedupeKey: `notice:g/p!7:APPROVED:0:${current.reviewRequested[0]?.headSha ?? ""}`,
         kind: "notice",
         variant: "notice.approved",
         mr: {
@@ -375,6 +375,61 @@ describe("review notices (flow C)", () => {
     expect(result.roundUpdates[0]?.round.announcedReview).toBe(4);
   });
 
+  it("announces a re-review's findings when the approval was announced before it: that was for older commits", () => {
+    const approved = { myState: "APPROVED", noticedState: "APPROVED", myNotes: 1, noticedNotes: 1 };
+    const state = (postedAt: number) =>
+      withRound(round({ ...approved, announcedReview: 3 }), {
+        ...posted(4, postedAt),
+        rereview: true,
+      });
+    const current = snapshot({ reviewRequested: [theirs("APPROVED", [note("a", ME)])] });
+    const held = plan({ snapshot: current, state: state(NOW - MINUTE) });
+    expect(held.intents).toEqual([]);
+    expect(held.roundUpdates).toEqual([]);
+    const due = plan({ snapshot: current, state: state(NOW - 30 * MINUTE) });
+    expect(due.intents.map((i) => i.variant)).toEqual(["notice.refindings"]);
+  });
+
+  it("announces a re-approval and its re-review in one chat, also when its notes are not counted", () => {
+    const result = plan({
+      snapshot: snapshot({ reviewRequested: [theirs("APPROVED")] }),
+      state: withRound(round({ myState: "UNAPPROVED", announcedReview: 3 }), {
+        ...posted(4, NOW - MINUTE),
+        rereview: true,
+        approved: true,
+      }),
+    });
+    expect(result.intents.map((i) => i.variant)).toEqual(["notice.reapproved"]);
+    expect(result.roundUpdates[0]?.round).toMatchObject({ noticedState: "APPROVED" });
+  });
+
+  it("gives an approval after a push another key, so the outbox does not take it for the first", () => {
+    const key = (headSha: string) =>
+      plan({
+        snapshot: snapshot({ reviewRequested: [{ ...theirs("APPROVED"), headSha }] }),
+        state: withRound(round()),
+      }).intents[0]?.dedupeKey;
+    expect(key("a")).not.toBe(key("b"));
+  });
+
+  it("announces an approval again once the one before it was taken back", () => {
+    const announced = round({ myState: "APPROVED", noticedState: "APPROVED", announcedReview: 3 });
+    const review = { ...posted(4, NOW - MINUTE), rereview: true };
+    const withdrawn = plan({
+      snapshot: snapshot({ reviewRequested: [theirs("UNAPPROVED")] }),
+      state: withRound(announced, review),
+    });
+    expect(withdrawn.intents).toEqual([]);
+    const after = withdrawn.roundUpdates[0]!.round;
+    // Approved by hand while the re-review's findings wait: they are moot.
+    const again = plan({
+      snapshot: snapshot({ reviewRequested: [theirs("APPROVED")] }),
+      state: withRound(after, review),
+    });
+    expect(again.intents.map((i) => i.variant)).toEqual(["notice.approved"]);
+    expect(again.roundUpdates[0]?.round.announcedReview).toBe(4);
+  });
+
   it("announces a posted re-review as notice.refindings with its new findings, once", () => {
     const state = withRound(round({ announcedReview: 3 }), {
       ...posted(4, NOW - 30 * MINUTE),
@@ -500,6 +555,18 @@ describe("review notices (flow C)", () => {
     const result = plan({ snapshot: snapshot({ reviewRequested: [draft] }) });
     expect(result.roundUpdates).toEqual([]);
     expect(result.keepRounds).toEqual([]);
+  });
+
+  it("keeps the round of an MR that becomes a draft, so its approval is not announced again after", () => {
+    const state = withRound(round({ myState: "APPROVED", noticedState: "APPROVED" }));
+    const approved = { ...theirs("APPROVED"), headSha: "pushed" };
+    const draft = plan({
+      snapshot: snapshot({ reviewRequested: [{ ...approved, draft: true }] }),
+      state,
+    });
+    expect(draft).toMatchObject({ intents: [], roundUpdates: [], keepRounds: [KEY] });
+    const ready = plan({ snapshot: snapshot({ reviewRequested: [approved] }), state });
+    expect(ready.intents).toEqual([]);
   });
 });
 
