@@ -31,6 +31,11 @@ public struct HardwareHealth: Equatable, Sendable {
     /// Nil on a Mac without a battery, or when it could not be read.
     public var battery: BatteryHealth?
     public var drive: DriveHealth?
+
+    /// A part that could not be read keeps its last figures.
+    public func keeping(_ last: HardwareHealth?) -> HardwareHealth {
+        HardwareHealth(battery: battery ?? last?.battery, drive: drive ?? last?.drive)
+    }
 }
 
 public enum HardwareHealthParser {

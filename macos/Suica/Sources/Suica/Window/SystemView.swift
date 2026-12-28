@@ -224,7 +224,7 @@ struct SystemView: View {
         _ title: String, symbol: String, level: HealthLevel?, verdict: String?, share: Double?, shareText: String?,
         facts: String?, advice: String?
     ) -> some View {
-        let color = Self.color(level ?? .unknown)
+        let color = (level ?? .unknown).color
         return Card(title: title, symbol: symbol, fillsHeight: wide) {
             HStack(spacing: 8) {
                 if let level {
@@ -349,15 +349,6 @@ struct SystemView: View {
         }
     }
 
-    private static func color(_ health: HealthLevel) -> Color {
-        switch health {
-        case .good: .green
-        case .attention: .orange
-        case .failing: .red
-        case .unknown: .gray
-        }
-    }
-
     private static func color(_ thermal: ThermalLevel) -> Color {
         switch thermal {
         case .nominal: .green
@@ -375,6 +366,17 @@ struct SystemView: View {
         case ..<0.63: "battery.50percent"
         case ..<0.88: "battery.75percent"
         default: "battery.100percent"
+        }
+    }
+}
+
+extension HealthLevel {
+    var color: Color {
+        switch self {
+        case .good: .green
+        case .attention: .orange
+        case .failing: .red
+        case .unknown: .gray
         }
     }
 }

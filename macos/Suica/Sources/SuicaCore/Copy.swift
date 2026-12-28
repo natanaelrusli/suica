@@ -1361,6 +1361,15 @@ public enum Copy {
         case .failing: "Back up your data now."
         }
     }
+    /// For the sidebar's narrow column: the share left while all is well, else one word. Nil when unknown.
+    public static func healthShort(_ level: HealthLevel, share: Double?) -> String? {
+        switch level {
+        case .good: share.map(percent) ?? "Good"
+        case .attention: "Check"
+        case .failing: "Failing"
+        case .unknown: nil
+        }
+    }
     public static func ofOriginalCapacity(_ share: Double) -> String { "\(percent(share)) of original capacity" }
     public static func lifeLeft(_ share: Double) -> String { "\(percent(share)) of rated life left" }
     public static func batteryFacts(_ health: BatteryHealth) -> String {

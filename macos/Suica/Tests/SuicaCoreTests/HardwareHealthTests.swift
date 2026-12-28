@@ -123,6 +123,14 @@ import Testing
                 == "2 media errors")
     }
 
+    @Test func theSidebarShowsTheShareOnlyWhileAllIsWell() {
+        #expect(Copy.healthShort(.good, share: 0.97) == "97%")
+        #expect(Copy.healthShort(.good, share: nil) == "Good")
+        #expect(Copy.healthShort(.attention, share: 0.97) == "Check")
+        #expect(Copy.healthShort(.failing, share: 0.97) == "Failing")
+        #expect(Copy.healthShort(.unknown, share: 0.97) == nil)
+    }
+
     @Test func lifeLeftNeverGoesBelowZero() {
         func left(_ used: Double?) -> Double? {
             DriveHealth(level: .good, lifeUsed: used, bytesWritten: nil, celsius: nil, mediaErrors: nil).lifeLeft

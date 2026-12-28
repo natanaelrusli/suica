@@ -459,10 +459,9 @@ public final class SystemModel {
 
     public func sample() async { apply(await read()) }
 
-    /// A part that could not be read keeps its last figures.
     public func loadHealth() async {
         let next = await readHealth()
-        health = HardwareHealth(battery: next.battery ?? health?.battery, drive: next.drive ?? health?.drive)
+        health = next.keeping(health)
     }
 
     /// Signals `process` (SIGTERM, or SIGKILL when `force`), then samples again so the page shows the result.
