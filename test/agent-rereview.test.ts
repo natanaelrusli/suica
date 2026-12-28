@@ -56,7 +56,7 @@ const settled = new Map<string, ReviewHead>([
 
 describe("planRereviews", () => {
   it("records a first-seen MR's head as already queued and makes nothing due", () => {
-    const result = plan({ mrs: [mr(1, { headSha: "sha-1-b" })] });
+    const result = plan({ mrs: [mr(1, { headSha: "sha-1-b" })], bases: new Map() });
     expect(result.heads.get("g/p!1")).toEqual({
       head: "sha-1-b",
       changedAt: NOW,
@@ -163,6 +163,64 @@ describe("planRereviews", () => {
     expect(heads.get("g/p!1")?.queuedHead).toBe("sha-1-c");
   });
 
+  it("re-reviews a push after a review that could not be posted, also when the MR has no posted review", () => {
+    const due = (row: AgentReviewRow, bases = new Map<string, AgentReviewRow>()) =>
+      plan({
+        mrs: [mr(1, { headSha: "sha-1-b" })],
+        heads: settled,
+        bases,
+        latest: new Map([["g/p!1", row]]),
+      }).due.length;
+    expect(due(base("ready", "sha-1-a"))).toBe(1);
+    expect(due(base("posting", "sha-1-a"))).toBe(1);
+    // Back at the commit that was posted: nothing is left to review.
+    const posted = new Map([["g/p!1", base("posted", "sha-1-b")]]);
+    expect(due({ ...base("ready", "sha-1-a"), id: 2 }, posted)).toBe(0);
+  });
+
+  it("waits for a review that is being posted, so the re-review checks its findings", () => {
+    const at = (updatedAt: number) =>
+      plan({
+        mrs: [mr(1, { headSha: "sha-1-c" })],
+        heads: new Map([
+          ["g/p!1", { head: "sha-1-c", changedAt: NOW - 20 * MINUTE, queuedHead: "sha-1-b" }],
+        ]),
+        latest: new Map([["g/p!1", { ...base("posting", "sha-1-b"), id: 2, updatedAt }]]),
+      });
+    const posting = at(NOW - MINUTE);
+    expect(posting.due).toEqual([]);
+    // Not used up: due as soon as the post is done, or held for the Owner.
+    expect(posting.heads.get("g/p!1")?.queuedHead).toBe("sha-1-b");
+    expect(at(NOW - 15 * MINUTE).due).toHaveLength(1);
+  });
+
+  it("re-reviews an MR that comes back into the list at another commit than the reviewed one", () => {
+    const back = plan({ mrs: [mr(1, { headSha: "sha-1-b" })] });
+    expect(back.due).toEqual([]);
+    const later = plan({
+      mrs: [mr(1, { headSha: "sha-1-b" })],
+      heads: back.heads,
+      now: NOW + AFTER,
+    });
+    expect(later.due).toHaveLength(1);
+    // Never reviewed, or unchanged since: only recorded.
+    expect(plan({ bases: new Map() }).heads.get("g/p!1")?.queuedHead).toBe("sha-1-a");
+    expect(plan({}).heads.get("g/p!1")?.queuedHead).toBe("sha-1-a");
+  });
+
+  it("re-reviews a head whose run was skipped because the MR was a draft by then, once it is ready", () => {
+    const skipped = new Map([["g/p!1", { ...base("skipped", null), id: 2 }]]);
+    const used = new Map<string, ReviewHead>([
+      ["g/p!1", { head: "sha-1-b", changedAt: NOW - 20 * MINUTE, queuedHead: "sha-1-b" }],
+    ]);
+    const poll = (heads: ReadonlyMap<string, ReviewHead>, draft: boolean) =>
+      plan({ mrs: [mr(1, { headSha: "sha-1-b", draft })], heads, latest: skipped });
+    expect(poll(used, false).due).toEqual([]);
+    const draft = poll(used, true);
+    expect(draft.due).toEqual([]);
+    expect(poll(draft.heads, false).due).toHaveLength(1);
+  });
+
   it("skips drafts but keeps tracking their head, and an MR whose head GitLab has not computed keeps its entry", () => {
     const draft = plan({ mrs: [mr(1, { headSha: "sha-1-b", draft: true })], heads: settled });
     expect(draft.due).toEqual([]);
@@ -236,6 +294,11 @@ describe("rereviewWaiting", () => {
     });
   });
 
+  it("says why too when the last review is one that could not be posted", () => {
+    const latest = new Map([["g/p!1", base("ready", "sha-1-a")]]);
+    expect(why({ bases: new Map(), latest, capReached: true })).toEqual({ reason: "daily-cap" });
+  });
+
   it("blames the daily cap only for a re-review that is due", () => {
     expect(why({ capReached: true })).toEqual({ reason: "daily-cap" });
     expect(why({ capReached: false })).toBeUndefined();
@@ -253,8 +316,11 @@ describe("rereviewWaiting", () => {
       ["g/p!1", { head: "sha-1-b", changedAt: NOW - 20 * MINUTE, queuedHead: "sha-1-b" }],
     ]);
     expect(why({ heads: queued, capReached: true })).toBeUndefined();
-    expect(why({ heads: new Map() })).toBeUndefined();
+    expect(why({ mrs: [mr(1, { headSha: null })] })).toBeUndefined();
+    // Not tracked yet but reviewed at another commit: the next poll starts the wait.
+    expect(why({ heads: new Map() })).toEqual({ reason: "waiting", dueAt: NOW + AFTER });
     expect(why({ latest: new Map([["g/p!1", base("running", "sha-1-a")]]) })).toBeUndefined();
+    expect(why({ latest: new Map([["g/p!1", base("ready", "sha-1-b")]]) })).toBeUndefined();
     expect(why({ bases: new Map([["g/p!1", base("discarded", "sha-1-a")]]) })).toBeUndefined();
   });
 });

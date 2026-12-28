@@ -446,6 +446,7 @@ async function reviewsJson(): Promise<number> {
       config.review.approveWhen,
       (key) => isWatched(key, choices, config),
       repeatLookup(config.lessons.enabled, store.lessons),
+      store.agentApprovedKeys(),
     );
     process.stdout.write(`${JSON.stringify(document)}\n`);
     return 0;

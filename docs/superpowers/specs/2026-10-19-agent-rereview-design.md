@@ -1,6 +1,6 @@
 # Agent Re-review — design
 
-Status: agreed with the Owner in chat on 2026-10-19. Vocabulary is defined in `CONTEXT.md`; this document adds one term, **Agent Re-review**. It extends Agent Review (`2026-10-14-mr-review-assistant-design.md`) and the Review Notice with findings (`2026-10-19-findings-notice-design.md`), which must land first: this design reuses its planner path, its `findings` outbox column and `countFindings`.
+Status: agreed with the Owner in chat on 2026-10-19; the trigger (rules 1, 2 and 4) is widened by `2026-12-28-rereview-races-design.md`. Vocabulary is defined in `CONTEXT.md`; this document adds one term, **Agent Re-review**. It extends Agent Review (`2026-10-14-mr-review-assistant-design.md`) and the Review Notice with findings (`2026-10-19-findings-notice-design.md`), which must land first: this design reuses its planner path, its `findings` outbox column and `countFindings`.
 
 ## Intent
 

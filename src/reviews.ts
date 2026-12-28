@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { RereviewWaitingJson } from "./agent-rereview.ts";
-import { UNREVIEWED } from "./domain.ts";
+import { APPROVED, UNREVIEWED } from "./domain.ts";
 import type { MergeRequest, Person, Pipeline, Reviewer, Snapshot } from "./domain.ts";
 import { isGeneratedFile } from "./generated-files.ts";
 import { FetchFailure } from "./gitlab.ts";
@@ -138,7 +138,7 @@ export interface ReviewSummaryJson {
    * Set when the newest posted-or-discarded Agent Review was posted, the MR's head or description
    * differs from what it read, and no review is open (queued, running, ready or posting). A base
    * without a description hash (reviewed before the hash was kept) compares the head only. Null
-   * once you approved the MR.
+   * once you approved the MR by hand.
    */
   readonly changedSinceReview: ChangedSinceReviewJson | null;
   /**
@@ -153,9 +153,9 @@ export interface ReviewSummaryJson {
    */
   readonly readyToApprove: boolean;
   /**
-   * Why no automatic Agent Re-review ran yet although the head moved past the last posted Agent
+   * Why no automatic Agent Re-review ran yet although the head moved past the last Agent
    * Review: `waiting` until `dueAt` (epoch milliseconds, `review.rereviewAfterMinutes` after the
-   * last push), `daily-cap` (`review.maxPerDay` reached), `approved` (never re-reviewed) or
+   * last push), `daily-cap` (`review.maxPerDay` reached), `approved` (by hand, never re-reviewed) or
    * `draft`. Null otherwise, and when `review.auto` is off.
    */
   readonly rereviewWaiting: RereviewWaitingJson | null;
@@ -275,6 +275,23 @@ export function changedSinceReview(
   return code || description ? { code, description } : null;
 }
 
+/**
+ * True when the Owner's approval of the MR is their own: the agent, which approves as the Owner,
+ * never approved it (`Store.agentApprovedKeys`).
+ */
+// shortcut: an MR the agent approved once always counts as the agent's, also when the Owner took
+// that back and approved by hand; keep who approved per approval if the extra re-reviews matter
+export function approvedByHand(
+  mr: Pick<MergeRequest, "key" | "reviewers">,
+  me: Person,
+  agentApproved: ReadonlySet<string>,
+): boolean {
+  return (
+    !agentApproved.has(mr.key) &&
+    mr.reviewers.some((each) => each.username === me.username && each.state === APPROVED)
+  );
+}
+
 /** Pure: see `ReviewSummaryJson.readyToApprove`. */
 export function readyToApprove(
   mr: Pick<MergeRequest, "headSha" | "descriptionSha" | "reviewers">,
@@ -299,6 +316,7 @@ export function buildReviewList(
   approveWhen: ApproveWhen = "minor",
   watched: (key: string) => boolean = () => true,
   repeats?: RepeatLookup,
+  agentApproved: ReadonlySet<string> = new Set(),
 ): ReviewListJson {
   const shown = snapshot.reviewRequested.flatMap((mr) => {
     const latest = agentReviews.get(mr.key);
@@ -335,9 +353,6 @@ export function buildReviewList(
     }),
     mergeRequests: snapshot.reviewRequested.map((mr) => {
       const latest = agentReviews.get(mr.key);
-      const approvedByMe = mr.reviewers.some(
-        (each) => each.username === snapshot.me.username && each.state === "APPROVED",
-      );
       return {
         key: mr.key,
         title: mr.title,
@@ -348,8 +363,10 @@ export function buildReviewList(
         reviewers: mr.reviewers,
         agentReview:
           latest === undefined ? null : toAgentReviewJson(latest, repeatsById.get(latest.id)),
-        // Once you approved, a change is yours to look at; the list stops offering a re-review.
-        changedSinceReview: approvedByMe ? null : changedSinceReview(mr, latest, bases.get(mr.key)),
+        // Once you approved by hand, a change is yours to look at; no re-review is offered.
+        changedSinceReview: approvedByHand(mr, snapshot.me, agentApproved)
+          ? null
+          : changedSinceReview(mr, latest, bases.get(mr.key)),
         agentReviewPosted: bases.get(mr.key)?.status === "posted",
         readyToApprove: readyToApprove(mr, snapshot.me, latest, bases.get(mr.key), approveWhen),
         rereviewWaiting: rereviewWaiting.get(mr.key) ?? null,
@@ -916,6 +933,30 @@ export async function approveMergeRequest(
     return "failed";
   }
   return "approved";
+}
+
+const approvalsSchema = z.object({ user_has_approved: z.boolean() });
+
+/**
+ * True when the MR has the Owner's approval now: GitLab refuses to approve twice with the same
+ * answer as any other refusal. False when it cannot be read. Never throws.
+ */
+export async function approvalStands(
+  deps: { readonly rest: RestRunner; readonly log: Logger },
+  key: string,
+): Promise<boolean> {
+  const parts = parseMrKey(key);
+  if (parts === undefined) return false;
+  try {
+    const path = `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`;
+    return approvalsSchema.parse(await deps.rest(path)).user_has_approved;
+  } catch (error) {
+    deps.log.warn("approval not read", {
+      mr_key: key,
+      reason: error instanceof Error ? error.name : "unknown",
+    });
+    return false;
+  }
 }
 
 /** Discussions the Owner started on one MR, a page at a time. */

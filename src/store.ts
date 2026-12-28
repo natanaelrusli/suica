@@ -279,6 +279,8 @@ export interface Store {
   ): number | undefined;
   /** Every MR that has a review row of any status. */
   agentReviewedKeys(): Set<string>;
+  /** MRs the agent approved as the Owner after one of its reviews, however long ago. */
+  agentApprovedKeys(): Set<string>;
   /** The review running now, if any, and the queue in the order it runs. */
   /** Every running review, oldest first, and the queue in run order. */
   agentReviewActivity(): { running: AgentReviewRow[]; queued: AgentReviewRow[] };
@@ -287,9 +289,12 @@ export interface Store {
   countAgentReviews(trigger: AgentReviewTrigger, since: number): number;
   /**
    * Puts a running review back in the queue, as if it never started; with `retry`, a running or
-   * ready one, to start again at `retry.at`.
+   * ready one, to start again at `retry.at`. False when another review of the MR is open: two would
+   * both be posted.
    */
   requeueAgentReview(id: number, now: number, retry?: ReviewRetry): boolean;
+  /** Holds a review that waits for a retry until at least `until`; one that can start now is left alone. */
+  holdAgentReviewRetry(id: number, until: number): void;
   /** Adds a line to a running review's activity; does nothing once it stopped running. */
   appendAgentReviewActivity(id: number, at: number, text: string): void;
   /** The oldest queued review whose turn it is; one that waits for a retry holds nobody up. */
@@ -617,7 +622,7 @@ const HISTORY_RETENTION_MS = 90 * 24 * 3_600_000;
 const TOKEN_USAGE_RETENTION_MS = 90 * 24 * 3_600_000;
 const AGENT_REVIEW_RETENTION_MS = 90 * 24 * 3_600_000;
 /** Longer than any live post: the app stops `suica review post` after 10 minutes. */
-const POSTING_STALE_MS = 15 * 60_000;
+export const POSTING_STALE_MS = 15 * 60_000;
 const OPEN_REVIEW_STATUSES: readonly AgentReviewStatus[] = ["queued", "running"];
 const DONE_REVIEW_STATUSES: readonly AgentReviewStatus[] = [
   "posted",
@@ -1129,6 +1134,14 @@ export function openStore(path: string): Store {
       );
     },
 
+    agentApprovedKeys() {
+      return new Set(
+        rows("SELECT DISTINCT mr_key FROM agent_review WHERE approved = 1").map((row) =>
+          text(row, "mr_key"),
+        ),
+      );
+    },
+
     agentReviewActivity() {
       return {
         running: rows("SELECT * FROM agent_review WHERE status = 'running' ORDER BY id").map(
@@ -1158,7 +1171,10 @@ export function openStore(path: string): Store {
             .prepare(
               `UPDATE agent_review SET status = 'queued', started_at = NULL, activity = '[]', updated_at = ?,
                  retry_at = ?, detail = ?, retries = retries + 1, lost_runs = lost_runs + ?
-               WHERE id = ? AND status IN ('running', 'ready')`,
+               WHERE id = ? AND status IN ('running', 'ready') AND NOT EXISTS (
+                 SELECT 1 FROM agent_review AS other
+                 WHERE other.mr_key = agent_review.mr_key AND other.id <> agent_review.id
+                   AND other.status IN ('queued', 'running'))`,
             )
             .run(now, retry.at, retry.detail, retry.lostRun ? 1 : 0, id).changes > 0
         );
@@ -1170,6 +1186,12 @@ export function openStore(path: string): Store {
           )
           .run(now, id).changes > 0
       );
+    },
+
+    holdAgentReviewRetry(id, until) {
+      db.prepare(
+        "UPDATE agent_review SET retry_at = ? WHERE id = ? AND status = 'queued' AND retry_at < ?",
+      ).run(until, id, until);
     },
 
     appendAgentReviewActivity(id, at, text) {

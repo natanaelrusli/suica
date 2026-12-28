@@ -921,6 +921,47 @@ describe("runAgentReview", () => {
       expect(h.db.getAgentReview(id)?.status).toBe("posted");
     });
 
+    /** The MR gets a new head right before its `nth` read; an auto-posted run reads it for the review, the check and the preflight. */
+    const pushedBeforeRead = (h: ReturnType<typeof harness>, nth: number, push = () => {}) => {
+      let reads = 0;
+      const graphql: GraphqlRunner = (query, variables) => {
+        if (!query.includes("mergeRequest(")) return h.deps.graphql(query, variables);
+        reads += 1;
+        if (reads === nth) push();
+        return Promise.resolve(detailRaw(reads >= nth ? { headSha: "f".repeat(40) } : {}));
+      };
+      return { ...h.deps, graphql };
+    };
+
+    it("reviews again after a push at the last moment before posting, and posts nothing", async () => {
+      for (const read of [2, 3]) {
+        const h = harness({ autoPost: true });
+        const { id } = h.queue();
+        await runAgentReview(pushedBeforeRead(h, read), h.db.getAgentReview(id)!);
+        expect(h.db.getAgentReview(id)).toMatchObject({
+          status: "queued",
+          lostRuns: 1,
+          retryAt: NOW + h.deps.config.review.rereviewAfterMinutes * 60_000,
+        });
+        expect(h.posts).toEqual([]);
+        expect(h.notifications).toEqual([]);
+      }
+    });
+
+    it("never leaves two open reviews when a poll queued a newer one while the review was finishing", async () => {
+      const h = harness({ autoPost: true });
+      const { id } = h.queue();
+      let newer: number | undefined;
+      const deps = pushedBeforeRead(h, 2, () => {
+        newer = h.db.queueAgentReview("g/p!7", "auto", NOW);
+      });
+      await runAgentReview(deps, h.db.getAgentReview(id)!);
+      expect(newer).toBeDefined();
+      expect(h.db.getAgentReview(id)).toMatchObject({ status: "skipped" });
+      expect(h.db.agentReviewActivity().queued.map((row) => row.id)).toEqual([newer]);
+      expect(h.notifications).toEqual([]);
+    });
+
     it("reads the MR again when GitLab is unreachable or has no diff version for the head yet", async () => {
       for (const flaky of ["graphql", "versions"] as const) {
         const h = harness();
@@ -1583,12 +1624,13 @@ describe("queueAutomaticReviews", () => {
   });
 
   /** A review of `key` posted at `headSha`, triggered by hand so it does not count to the cap. */
-  function posted(db: Store, key: string, headSha: string): void {
+  function posted(db: Store, key: string, headSha: string): number {
     const id = db.queueAgentReview(key, "manual", NOW - DAY) ?? 0;
     db.transitionAgentReview(id, ["queued"], "running", {}, NOW - DAY);
     db.transitionAgentReview(id, ["running"], "ready", { headSha, body: "ok" }, NOW - DAY);
     db.transitionAgentReview(id, ["ready"], "posting", {}, NOW - DAY);
     db.transitionAgentReview(id, ["posting"], "posted", {}, NOW - DAY);
+    return id;
   }
   const DAY = 86_400_000;
   const MINUTE = 60_000;
@@ -1612,7 +1654,28 @@ describe("queueAutomaticReviews", () => {
     expect(db.loadReviewHeads().get("g/p!1")?.queuedHead).toBe("sha-1-b");
   });
 
-  it("stops re-reviewing an MR once you approved it, and spends none of the daily cap on it", () => {
+  it("holds the retry of a review that lost to a push until the pushes settle, but not one you asked for now", () => {
+    const db = store();
+    const id = db.queueAgentReview("g/p!1", "auto", NOW) ?? 0;
+    const poll = (headSha: string, at: number) =>
+      queueAutomaticReviews(
+        { store: db, config: auto, log: silent, now: () => at },
+        snapshot({ reviewRequested: [waiting(1, null, { headSha })] }),
+        [],
+      );
+    poll("sha-1-a", NOW);
+    db.transitionAgentReview(id, ["queued"], "running", {}, NOW);
+    db.requeueAgentReview(id, NOW, { at: NOW + 10 * MINUTE, detail: "", lostRun: true });
+    poll("sha-1-a", NOW + MINUTE);
+    expect(db.getAgentReview(id)?.retryAt).toBe(NOW + 10 * MINUTE);
+    poll("sha-1-b", NOW + 8 * MINUTE);
+    expect(db.getAgentReview(id)?.retryAt).toBe(NOW + 18 * MINUTE);
+    db.queueAgentReview("g/p!1", "manual", NOW + 9 * MINUTE);
+    poll("sha-1-c", NOW + 9 * MINUTE);
+    expect(db.getAgentReview(id)?.retryAt).toBeNull();
+  });
+
+  it("stops re-reviewing an MR once you approved it by hand, and spends none of the daily cap on it", () => {
     const db = store();
     posted(db, "g/p!1", "sha-1-a");
     const poll = (state: string, at: number) =>
@@ -1631,6 +1694,43 @@ describe("queueAutomaticReviews", () => {
     expect(db.countAgentReviews("auto", NOW - DAY)).toBe(0);
     // Approval taken back (say GitLab reset it): the push is due again.
     poll("REVIEWED", NOW + MINUTE);
+    expect(queuedKeys(db)).toEqual(["g/p!1"]);
+  });
+
+  it("keeps re-reviewing after pushes an MR the agent approved, also once a re-review found problems", () => {
+    const db = store();
+    const id = posted(db, "g/p!1", "sha-1-a");
+    db.transitionAgentReview(id, ["posted"], "posted", { approved: true }, NOW);
+    const snap = (head: string) =>
+      snapshot({
+        reviewRequested: [mr(1, { headSha: head, reviewers: [reviewer("me", "APPROVED")] })],
+      });
+    const poll = (head: string, at: number) =>
+      queueAutomaticReviews(
+        { store: db, config: auto, log: silent, now: () => at },
+        snap(head),
+        [],
+      );
+    poll("sha-1-a", NOW);
+    poll("sha-1-b", NOW + MINUTE);
+    expect(rereviewWaitingReasons(db, auto, snap("sha-1-b"), NOW + MINUTE)).toEqual(
+      new Map([["g/p!1", { reason: "waiting", dueAt: NOW + 11 * MINUTE }]]),
+    );
+    poll("sha-1-b", NOW + 11 * MINUTE);
+    expect(queuedKeys(db)).toEqual(["g/p!1"]);
+
+    // The re-review is posted unapproved, while the agent's approval stands on GitLab.
+    const second = db.nextQueuedAgentReview(NOW + 11 * MINUTE)?.id ?? 0;
+    db.transitionAgentReview(second, ["queued"], "running", {}, NOW + 11 * MINUTE);
+    db.transitionAgentReview(
+      second,
+      ["running"],
+      "posted",
+      { headSha: "sha-1-b", body: "ok" },
+      NOW + 12 * MINUTE,
+    );
+    poll("sha-1-c", NOW + 13 * MINUTE);
+    poll("sha-1-c", NOW + 23 * MINUTE);
     expect(queuedKeys(db)).toEqual(["g/p!1"]);
   });
 
@@ -2225,6 +2325,7 @@ describe("postAgentReview and discardAgentReview", () => {
       options: {
         conflict?: boolean;
         crash?: boolean;
+        refuse?: boolean;
         config?: typeof APPROVING;
         gitlab?: ReturnType<typeof threadsGitLab>;
       } = {},
@@ -2236,6 +2337,9 @@ describe("postAgentReview and discardAgentReview", () => {
         if (!path.endsWith("/approve")) return base.deps.post(path, fields);
         if (options.conflict === true) {
           return Promise.reject(new FetchFailure("gitlab-error", "conflict", 409));
+        }
+        if (options.refuse === true) {
+          return Promise.reject(new FetchFailure("gitlab-error", "unauthorized", 401));
         }
         if (options.crash === true) return Promise.reject(new Error("broken pipe"));
         approvals.push({ path, fields });
@@ -2360,6 +2464,32 @@ describe("postAgentReview and discardAgentReview", () => {
         detail: "Not approved: the source branch moved since the review.",
       });
       expect(await postAgentReview(deps, id)).toBe("nothing");
+    });
+
+    it.each([
+      ["the agent's earlier approval stands", true, true, true],
+      ["the agent's earlier approval was taken back", true, false, false],
+      ["the approval is the Owner's own", false, true, false],
+    ])("when GitLab refuses to approve and %s", async (_, byAgent, stands, approved) => {
+      const { h, id } = await readyWith(CLEAN_REREVIEW, true);
+      if (byAgent) {
+        const before = h.db.rereviewBase("g/p!7", id)?.id ?? 0;
+        h.db.transitionAgentReview(before, ["posted"], "posted", { approved: true }, NOW);
+      }
+      const gitlab = threadsGitLab([{ id: "gid://gitlab/Discussion/1", author: "me" }]);
+      const { deps } = approvingDeps(h, { refuse: true, gitlab });
+      const rest = (path: string) =>
+        path === "projects/g%2Fp/merge_requests/7/approvals"
+          ? Promise.resolve({ user_has_approved: stands })
+          : deps.rest(path);
+      expect(await postAgentReview({ ...deps, rest }, id)).toBe("posted");
+      expect(h.db.getAgentReview(id)).toMatchObject({
+        approved,
+        detail: approved
+          ? `Your earlier approval stands at commit ${SHA.slice(0, 8)}. Resolved 1 of your threads.`
+          : "Not approved: GitLab refused the approval.",
+      });
+      expect(gitlab.resolved).toHaveLength(approved ? 1 : 0);
     });
 
     it("keeps the review posted when the approval call itself throws", async () => {

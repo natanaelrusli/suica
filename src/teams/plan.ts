@@ -252,7 +252,13 @@ export function planTeams(input: PlanInput): TeamsPlan {
     const held = posted?.rereview === true && !reapproved;
     let pending = posted !== undefined && posted.id > (round.announcedReview ?? 0);
     const approvedFirst = posted?.approved === true && !posted.rereview;
-    if (live && pending && round.myState === APPROVED && (held || approvedFirst)) {
+    // An approval already announced was given to older commits: it says nothing about this review.
+    const approvedNow = round.myState === APPROVED && round.noticedState !== APPROVED;
+    if (
+      live &&
+      pending &&
+      ((held && approvedNow) || (approvedFirst && round.myState === APPROVED))
+    ) {
       // Approved: the approval notice is the one chat about this review; its findings are moot.
       round = { ...round, announcedReview: posted.id };
       pending = false;

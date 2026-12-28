@@ -375,6 +375,21 @@ describe("review notices (flow C)", () => {
     expect(result.roundUpdates[0]?.round.announcedReview).toBe(4);
   });
 
+  it("announces a re-review's findings when the approval was announced before it: that was for older commits", () => {
+    const approved = { myState: "APPROVED", noticedState: "APPROVED", myNotes: 1, noticedNotes: 1 };
+    const state = (postedAt: number) =>
+      withRound(round({ ...approved, announcedReview: 3 }), {
+        ...posted(4, postedAt),
+        rereview: true,
+      });
+    const current = snapshot({ reviewRequested: [theirs("APPROVED", [note("a", ME)])] });
+    const held = plan({ snapshot: current, state: state(NOW - MINUTE) });
+    expect(held.intents).toEqual([]);
+    expect(held.roundUpdates).toEqual([]);
+    const due = plan({ snapshot: current, state: state(NOW - 30 * MINUTE) });
+    expect(due.intents.map((i) => i.variant)).toEqual(["notice.refindings"]);
+  });
+
   it("announces a posted re-review as notice.refindings with its new findings, once", () => {
     const state = withRound(round({ announcedReview: 3 }), {
       ...posted(4, NOW - 30 * MINUTE),

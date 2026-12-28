@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { MergeRequest } from "./domain.ts";
 import type { RestRunner } from "./gitlab.ts";
-import { OPEN_STATUSES, parseDiffs, parseMrKey } from "./reviews.ts";
+import { parseDiffs, parseMrKey } from "./reviews.ts";
 import type { DiffFileJson } from "./reviews.ts";
+import { POSTING_STALE_MS } from "./store.ts";
 import type { AgentReviewRow, ReviewHead } from "./store.ts";
 
 export interface RereviewInput {
@@ -38,20 +39,35 @@ export function coversHead(review: AgentReviewRow | undefined, head: string | nu
   );
 }
 
-/** True when the newest posted-or-discarded review was posted at a commit other than `head`. */
-function movedPastPosted(base: AgentReviewRow | undefined, head: string | null): boolean {
-  return (
-    head !== null && base?.status === "posted" && base.headSha !== null && base.headSha !== head
-  );
+/**
+ * True when `head` is another commit than the MR's last review: the newest posted-or-discarded one
+ * when it was posted, or a newer one that is ready or was held half posted, which can no longer be
+ * posted at `head`. False while a review is being posted: the re-review follows it, so it has the
+ * findings to check.
+ */
+function movedPastReview(
+  input: Pick<RereviewInput, "bases" | "latest" | "now">,
+  mrKey: string,
+  head: string | null,
+): boolean {
+  const base = input.bases.get(mrKey);
+  const latest = input.latest.get(mrKey);
+  if (head === null || (base?.status === "posted" && base.headSha === head)) return false;
+  if (latest?.status === "posting" && input.now - latest.updatedAt < POSTING_STALE_MS) return false;
+  const review = latest?.status === "ready" || latest?.status === "posting" ? latest : base;
+  if (review === undefined || review.status === "discarded" || review.headSha === null)
+    return false;
+  return review.headSha !== head;
 }
 
 /**
  * Tracks the head of each review-requested MR and finds the MRs due for an Agent Re-review: not a
- * draft, the head unchanged for `afterMs` and never queued, and the newest posted-or-discarded
- * review posted at another commit. A first sighting counts as queued, so an existing database
- * never re-reviews a head that has not moved since the upgrade. So does a head whose newest review
- * is ready, being posted or posted at it (pressed by hand during the wait, or a queued re-review
- * that ran after a later push): reviewing it again would only be skipped.
+ * draft, the head unchanged for `afterMs` and never queued, and past the MR's last review
+ * (`movedPastReview`). A first sighting counts as queued, unless the MR was reviewed at another
+ * commit before it left the list. So does a head whose newest review is ready, being posted or
+ * posted at it (pressed by hand during the wait, or a queued re-review that ran after a later
+ * push): reviewing it again would only be skipped. A run that was skipped because the MR became a
+ * draft does not use the head up: it is due once the MR is ready again.
  */
 export function planRereviews(input: RereviewInput): RereviewPlan {
   const heads = new Map<string, ReviewHead>();
@@ -62,18 +78,21 @@ export function planRereviews(input: RereviewInput): RereviewPlan {
     if (head === null) {
       if (old !== undefined) heads.set(mr.key, old);
     } else if (old === undefined) {
-      heads.set(mr.key, { head, changedAt: input.now, queuedHead: head });
+      const queuedHead = movedPastReview(input, mr.key, head) ? "" : head;
+      heads.set(mr.key, { head, changedAt: input.now, queuedHead });
     } else if (old.head !== head) {
       heads.set(mr.key, { head, changedAt: input.now, queuedHead: old.queuedHead });
     } else if (coversHead(input.latest.get(mr.key), head)) {
       heads.set(mr.key, { ...old, queuedHead: head });
+    } else if (mr.draft && input.latest.get(mr.key)?.status === "skipped") {
+      heads.set(mr.key, { ...old, queuedHead: "" });
     } else {
       heads.set(mr.key, old);
       if (
         !mr.draft &&
         old.queuedHead !== head &&
         input.now - old.changedAt >= input.afterMs &&
-        movedPastPosted(input.bases.get(mr.key), head)
+        movedPastReview(input, mr.key, head)
       ) {
         due.push(mr);
       }
@@ -88,19 +107,19 @@ export type RereviewWaitingJson =
   | { readonly reason: "daily-cap" | "approved" | "draft" };
 
 export interface RereviewWaitingInput extends RereviewInput {
-  /** MRs the Owner approved in GitLab, by hand or by the agent approving as the Owner. */
+  /** MRs the Owner approved by hand (`approvedByHand`). */
   readonly approved: ReadonlySet<string>;
   /** True when automatic reviews in the last 24 hours reached `review.maxPerDay`. */
   readonly capReached: boolean;
 }
 
 /**
- * Why each MR whose head moved past its last posted Agent Review has no automatic Agent Re-review
- * yet, by the rules of `planRereviews` and the queue: approved (never re-reviewed), a draft, still
+ * Why each MR whose head moved past its last Agent Review has no automatic Agent Re-review
+ * yet, by the rules of `planRereviews` and the queue: approved by hand (never re-reviewed), a draft, still
  * inside `afterMs` of its last push (`dueAt` in epoch milliseconds), or due but held by the daily
- * cap. Leaves out MRs with an open review, a head already queued once, and a due MR the next poll
- * queues. A head that moved since the tracking was saved counts as pushed at `now`, as the next
- * poll records it.
+ * cap. Leaves out MRs with a queued or running review, a head already queued once, and a due MR the
+ * next poll queues. A head that moved since the tracking was saved counts as pushed at `now`, as
+ * the next poll records it.
  */
 export function rereviewWaiting(input: RereviewWaitingInput): Map<string, RereviewWaitingJson> {
   const plan = planRereviews(input);
@@ -111,8 +130,9 @@ export function rereviewWaiting(input: RereviewWaitingInput): Map<string, Rerevi
     if (
       tracked === undefined ||
       tracked.queuedHead === mr.headSha ||
-      !movedPastPosted(input.bases.get(mr.key), mr.headSha) ||
-      (latest !== undefined && OPEN_STATUSES.includes(latest.status))
+      !movedPastReview(input, mr.key, mr.headSha) ||
+      latest?.status === "queued" ||
+      latest?.status === "running"
     ) {
       continue;
     }
