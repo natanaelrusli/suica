@@ -150,6 +150,8 @@ public final class AttentionModel {
 
 /// The one thing the closed notch says, most pressing first.
 public enum NotchStatus: Equatable, Sendable {
+    /// The microphone records a meeting.
+    case recording
     case waiting([WaitingSession])
     /// Why the agent does not answer.
     case unreachable(String)
@@ -164,9 +166,11 @@ public enum NotchStatus: Equatable, Sendable {
     /// Nothing to show: only the notch itself.
     case idle
 
-    @MainActor public init(menu: MenuModel, attention: AttentionModel) {
+    @MainActor public init(menu: MenuModel, attention: AttentionModel, isRecording: Bool = false) {
         let running = menu.state?.agentReview?.allRunning ?? []
-        if !attention.waiting.isEmpty {
+        if isRecording {
+            self = .recording
+        } else if !attention.waiting.isEmpty {
             self = .waiting(attention.waiting)
         } else if let error = menu.errorText {
             self = .unreachable(error)
@@ -187,7 +191,7 @@ public enum NotchStatus: Equatable, Sendable {
     public var opensOnHover: Bool {
         switch self {
         case .reviewing, .polling, .idle: false
-        case .waiting, .unreachable, .fixing, .finished, .paused, .needsYou: true
+        case .recording, .waiting, .unreachable, .fixing, .finished, .paused, .needsYou: true
         }
     }
 
@@ -200,7 +204,7 @@ public enum NotchStatus: Equatable, Sendable {
         case .fixing(let fixes):
             fixes.first.map { (Copy.notchFixingShort, DisplayText.clean($0.mrTitle ?? $0.mrKey, max: 120)) }
         case .finished(let run): (Copy.notchFinishedShort(run), DisplayText.clean(run.title, max: 80))
-        case .reviewing, .unreachable, .paused, .polling, .needsYou, .idle: nil
+        case .recording, .reviewing, .unreachable, .paused, .polling, .needsYou, .idle: nil
         }
     }
 }

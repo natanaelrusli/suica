@@ -11,6 +11,7 @@ struct MenuView: View {
     let onboarding: OnboardingModel
     var updates: UpdatesModel?
     let ideas: IdeasModel
+    let meetings: MeetingsModel
     let attention: AttentionModel
     @State private var showingCapture = false
     @State private var tab: PanelTab = .recent
@@ -297,6 +298,18 @@ struct MenuView: View {
                 Label("Capture idea…", systemImage: "lightbulb")
             }
             .disabled(onboarding.needsSetup)
+            if let since = meetings.recordingSince {
+                StopRecordingButton(model: meetings, since: since)
+            } else {
+                Button {
+                    open(.section(.meetings))
+                } label: {
+                    Image(systemName: "record.circle")
+                }
+                .help(Copy.recordMeeting)
+                .accessibilityLabel(Copy.recordMeeting)
+                .disabled(onboarding.needsSetup)
+            }
             Spacer()
             Button {
                 open(nil)

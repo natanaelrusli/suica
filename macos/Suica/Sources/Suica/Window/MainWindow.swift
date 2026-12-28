@@ -196,6 +196,7 @@ struct MainWindow: View {
     let office: OfficeModel
     let lessons: LessonsModel
     let ideas: IdeasModel
+    let meetings: MeetingsModel
     let plans: PlansModel
     let documents: DocumentsModel
     /// Nil when the app has no agent to update through.
@@ -619,6 +620,7 @@ struct MainWindow: View {
         case .claudeSkills: ClaudeSkillsView()
         case .developmentCleanup: DevelopmentCleanupView(window: window)
         case .ideas: IdeasView(model: ideas, office: office, plans: plans, navigator: navigator)
+        case .meetings: MeetingsView(model: meetings)
         case .updates:
             if let updates { UpdatesView(model: updates) } else { ContentUnavailableView(Copy.updatesHeading, systemImage: WindowSection.updates.symbol) }
         }

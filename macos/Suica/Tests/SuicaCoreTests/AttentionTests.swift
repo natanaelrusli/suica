@@ -119,6 +119,13 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
     // An agent that waits comes before everything, also while Suica's own agent does not answer.
     #expect(await status(nil, waiting: [asks]).caption?.what == "Has a question")
     #expect(await status(nil).caption == nil)
+    // A recording microphone is said before anything else, as an icon, and its card with Stop is one hover away.
+    let menu = MenuModel(client: FakeAgent(current: nil))
+    let attention = AttentionModel(client: FakeAttention([.success(AttentionDocument(generatedAt: 1, waiting: [asks]))]))
+    await attention.refresh()
+    let recording = NotchStatus(menu: menu, attention: attention, isRecording: true)
+    #expect(recording == .recording && recording.caption == nil && recording.opensOnHover)
+    #expect(NotchStatus(menu: menu, attention: attention) == .waiting([asks]))
     // Messages that wait stay visible between polls: the menu bar icon that counted them is hidden.
     let teams = try decodeAgentState(contract("agent-state.v1.json")).teams
     #expect(await status(state(teams: teams)) == .needsYou)

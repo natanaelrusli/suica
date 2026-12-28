@@ -94,7 +94,7 @@ describe("suica meetings", () => {
       };
       expect(created.status).toBe("ok");
       const { id } = created.meeting;
-      expect(cli(["finish", id])).toMatchObject({ status: "bad-request" });
+      expect(cli(["finish", id])).toMatchObject({ status: "no-audio" });
       writeFileSync(created.audioPath, "audio");
       expect(cli(["finish", id])).toMatchObject({ status: "ok", meeting: { status: "queued" } });
       expect(cli(["retry", id])).toMatchObject({ status: "bad-request" });

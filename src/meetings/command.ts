@@ -52,7 +52,7 @@ function act(store: MeetingStore, action: string, meeting: Meeting): Reply {
       };
     case "finish":
       if (status !== "recording") return bad("this meeting is not being recorded");
-      return hasAudio(audio) ? queue(store, meeting) : bad("this meeting has no recording");
+      return hasAudio(audio) ? queue(store, meeting) : { status: "no-audio" };
     case "retry":
       if (status !== "failed" && status !== "ready") return bad("this meeting is not finished");
       return queue(store, meeting);

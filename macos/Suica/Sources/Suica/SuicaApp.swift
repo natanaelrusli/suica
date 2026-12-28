@@ -107,6 +107,12 @@ extension UnconfiguredClient: IdeasClient {
     func ideaPrompt(ids: [Int], question: String?) async throws(AgentError) -> IdeaPromptDocument { throw AgentError.launchFailed }
 }
 
+extension UnconfiguredClient: MeetingsClient {
+    func meetings(_ arguments: [String], draft: MeetingDraft?) async throws(AgentError) -> MeetingReply {
+        throw AgentError.launchFailed
+    }
+}
+
 extension UnconfiguredClient: TemplatesClient {
     func templates() async throws(AgentError) -> TemplatesDocument { throw AgentError.launchFailed }
     func saveTemplate(name: String, text: String?) async throws(AgentError) -> TemplateSaveResult {
@@ -146,6 +152,8 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
     static var linksHandled = 0
     /// Set with `window`; its Drafts are what quitting asks about.
     static var documents: DocumentsModel?
+    /// Set with `window`; its recording is closed when the app quits.
+    static var meetings: MeetingsModel?
     private var asking = false
     /// Set by `quit()`, for the one quit it asks for.
     private static var quitRequested = false
@@ -191,6 +199,9 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+
+    /// Here, not where the quit is asked for: a quit the Owner takes back must not end the recording.
+    func applicationWillTerminate(_ notification: Notification) { Self.meetings?.stopForQuit() }
 
     private static func ask(_ paths: [String]) -> QuitChoice {
         let alert = NSAlert()
@@ -309,6 +320,7 @@ struct SuicaApp: App {
     @State private var lessons: LessonsModel
     @State private var updates: UpdatesModel
     @State private var ideas: IdeasModel
+    @State private var meetings: MeetingsModel
     @State private var plans: PlansModel
     @State private var documents: DocumentsModel
     @State private var appearance: AppearanceSettings
@@ -330,6 +342,7 @@ struct SuicaApp: App {
         let setupClient: any SetupClient
         let lessonsClient: any LessonsClient
         let ideasClient: any IdeasClient
+        let meetingsClient: any MeetingsClient
         let updatesClient: any UpdatesClient
         let attentionClient: any AttentionClient
         if let config = AgentConfig.fromBundle(.main) {
@@ -343,6 +356,7 @@ struct SuicaApp: App {
             setupClient = client
             lessonsClient = client
             ideasClient = client
+            meetingsClient = client
             updatesClient = client
             attentionClient = client
         } else {
@@ -355,6 +369,7 @@ struct SuicaApp: App {
             setupClient = UnconfiguredClient()
             lessonsClient = UnconfiguredClient()
             ideasClient = UnconfiguredClient()
+            meetingsClient = UnconfiguredClient()
             updatesClient = UnconfiguredClient()
             attentionClient = UnconfiguredClient()
         }
@@ -370,6 +385,10 @@ struct SuicaApp: App {
         _office = State(initialValue: OfficeModel(client: officeClient))
         _lessons = State(initialValue: LessonsModel(client: lessonsClient))
         _ideas = State(initialValue: IdeasModel(client: ideasClient))
+        let meetingsModel = MeetingsModel(client: meetingsClient, recorder: MeetingRecorder())
+        _meetings = State(initialValue: meetingsModel)
+        LinkDelegate.meetings = meetingsModel
+        Task { @MainActor in await meetingsModel.recover() }
         // Documents reads the Plan folders, so both share one PlansModel.
         let plansModel = PlansModel(store: UserDefaults.standard)
         _plans = State(initialValue: plansModel)
@@ -419,7 +438,7 @@ struct SuicaApp: App {
         Task { @MainActor in
             NotchController.shared = NotchController(
                 state: notch, model: model, attention: attention, settings: appearance, navigator: navigator,
-                reviews: reviewsModel)
+                reviews: reviewsModel, meetings: meetingsModel)
         }
     }
 
@@ -429,7 +448,7 @@ struct SuicaApp: App {
         MenuBarExtra(isInserted: .constant(iconShown)) {
             MenuView(
                 model: model, window: window, reviews: reviews, settings: appearance, navigator: navigator,
-                onboarding: onboarding, updates: updatesOffered, ideas: ideas, attention: attention)
+                onboarding: onboarding, updates: updatesOffered, ideas: ideas, meetings: meetings, attention: attention)
                 .modifier(Celebrations(model: model, reviews: reviews, settings: appearance, counter: celebrations))
                 .appearance(appearance)
         } label: {
@@ -442,7 +461,7 @@ struct SuicaApp: App {
         Window(Copy.appName, id: "main") {
             MainWindow(
                 window: window, editor: editor, reviews: reviews, fixes: fixes, templates: templates,
-                office: office, lessons: lessons, ideas: ideas, plans: plans, documents: documents, updates: updatesOffered,
+                office: office, lessons: lessons, ideas: ideas, meetings: meetings, plans: plans, documents: documents, updates: updatesOffered,
                 onboarding: onboarding, settings: appearance, navigator: navigator
             )
             .modifier(Celebrations(model: model, reviews: reviews, settings: appearance, counter: celebrations))

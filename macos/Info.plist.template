@@ -12,6 +12,7 @@
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Suica records a meeting when you press Record. The audio stays on this Mac.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

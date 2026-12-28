@@ -32,7 +32,7 @@
         "folder": "absolute path of the meeting's folder"
       }
     },
-    "finish": "suica meetings finish <id> --json -> {status:'ok',meeting}; recording to queued, refused without audio",
+    "finish": "suica meetings finish <id> --json -> {status:'ok',meeting}; recording to queued; {status:'no-audio'} when nothing was recorded",
     "retry": "suica meetings retry <id> --json -> {status:'ok',meeting}; failed or ready to queued, keeps a finished transcript",
     "delete": "suica meetings delete <id> --json -> {status:'ok'}; refused while transcribing or summarizing",
     "engine": {

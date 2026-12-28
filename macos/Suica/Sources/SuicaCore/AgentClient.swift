@@ -748,6 +748,26 @@ extension CLIAgentClient: LessonsClient {
         return try await lessonsReply(LessonsExportReply.self, arguments, timeout: Self.gitlabTimeout)
     }
 }
+// MARK: - Meetings client
+
+extension CLIAgentClient: MeetingsClient {
+    /// The speech model is over half a gigabyte.
+    private static let downloadTimeout: TimeInterval = 3600
+
+    public func meetings(_ arguments: [String], draft: MeetingDraft?) async throws(AgentError) -> MeetingReply {
+        let input: Data?
+        do { input = try draft.map { try JSONEncoder().encode($0) } } catch { throw AgentError.badOutput }
+        let timeout = arguments.first == "download" ? Self.downloadTimeout : Self.shortTimeout
+        let result = try await runner.run(
+            invocation(["meetings"] + arguments + ["--json"], timeout: timeout, stdin: input))
+        if let line = lastLine(of: result.stdout), let reply = try? JSONDecoder().decode(MeetingReply.self, from: line) {
+            return reply
+        }
+        guard result.exitCode == 0 else { throw AgentError.failed(exitCode: result.exitCode) }
+        throw AgentError.badOutput
+    }
+}
+
 // MARK: - Ideas client
 
 private struct IdeaPayload: Encodable, Sendable {

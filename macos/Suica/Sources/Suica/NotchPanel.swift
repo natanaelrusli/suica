@@ -42,6 +42,7 @@ final class NotchController {
     private let model: MenuModel
     private let attention: AttentionModel
     private let settings: AppearanceSettings
+    private let meetings: MeetingsModel
     private var geometry: NotchGeometry?
     private var hoverTask: Task<Void, Never>?
     private var shrinkTask: Task<Void, Never>?
@@ -50,14 +51,19 @@ final class NotchController {
 
     var hidesMenuBarIcon: Bool { state.hidesMenuBarIcon }
 
+    private var status: NotchStatus {
+        NotchStatus(menu: model, attention: attention, isRecording: meetings.recording != nil)
+    }
+
     init(
         state: NotchState, model: MenuModel, attention: AttentionModel, settings: AppearanceSettings,
-        navigator: Navigator, reviews: ReviewsModel
+        navigator: Navigator, reviews: ReviewsModel, meetings: MeetingsModel
     ) {
         self.state = state
         self.model = model
         self.attention = attention
         self.settings = settings
+        self.meetings = meetings
         panel = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -74,7 +80,7 @@ final class NotchController {
         let host = NotchHost(
             rootView: NotchView(
                 state: state, model: model, attention: attention, settings: settings, navigator: navigator,
-                reviews: reviews
+                reviews: reviews, meetings: meetings
             ) { [weak self] open in
                 self?.setExpanded(open, after: .zero)
             }
@@ -84,7 +90,7 @@ final class NotchController {
         container.onHover = { [weak self] inside in
             guard let self else { return }
             pointerInside = inside
-            if inside, !NotchStatus(menu: model, attention: attention).opensOnHover { return }
+            if inside, !status.opensOnHover { return }
             // A short dwell, so a pointer crossing to a menu does not open the panel.
             setExpanded(inside, after: inside ? .milliseconds(120) : .milliseconds(220))
         }
@@ -126,7 +132,7 @@ final class NotchController {
         container.openSize = geometry.expanded.size
         state.wideWing = geometry.wideWing
         state.active = true
-        let status = NotchStatus(menu: model, attention: attention)
+        let status = status
         let frame =
             state.expanded
             ? geometry.expanded(height: state.openHeight)
@@ -233,11 +239,14 @@ struct NotchView: View {
     let settings: AppearanceSettings
     let navigator: Navigator
     let reviews: ReviewsModel
+    let meetings: MeetingsModel
     /// Opens the card on a click, and closes it after one of its buttons opened the window.
     let setExpanded: (Bool) -> Void
     @Environment(\.motionLevel) private var motion
 
-    private var status: NotchStatus { NotchStatus(menu: model, attention: attention) }
+    private var status: NotchStatus {
+        NotchStatus(menu: model, attention: attention, isRecording: meetings.recording != nil)
+    }
     private var running: [RunningReview] { model.state?.agentReview?.allRunning ?? [] }
     private var fixing: [RunningFix] { model.state?.runningFixes ?? [] }
     private var wings: Bool { state.expanded || status != .idle }
@@ -307,6 +316,7 @@ struct NotchView: View {
         case .polling: 6
         case .needsYou: 7
         case .fixing: 8
+        case .recording: 9
         }
     }
 
@@ -331,6 +341,9 @@ struct NotchView: View {
         if wings {
             HStack(spacing: 5) {
                 switch status {
+                case .recording:
+                    // Still, also with full motion: it may stay for hours.
+                    Image(systemName: "record.circle").foregroundStyle(.red).accessibilityLabel(Copy.recordingMeeting)
                 case .waiting(let sessions):
                     LoopingSymbol(name: "hand.raised.fill", color: .orange, loop: pulse)
                         .accessibilityElement()
@@ -434,6 +447,7 @@ struct NotchView: View {
                 Spacer(minLength: 0)
                 chip(nil, "power", help: Copy.quit) { LinkDelegate.quit() }
             }
+            if let since = meetings.recordingSince { StopRecordingButton(model: meetings, since: since) }
             if let error = model.errorText {
                 Text(error).font(.caption).foregroundStyle(.yellow).lineLimit(2)
             }

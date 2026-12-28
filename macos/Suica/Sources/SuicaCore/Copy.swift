@@ -28,6 +28,77 @@ public enum Copy {
     public static let skillPreviewUnavailable = "The preview supports UTF-8 skill files up to 1 MB."
     public static let skillEditorUnavailable = "Could not open SKILL.md in the default editor."
 
+    public static let meetings = "Meetings"
+    public static let meetingFailed = "The meeting could not be changed."
+    public static let meetingNotStarted = "The recording could not start. Check the microphone in System Settings → Sound."
+    public static let meetingInterrupted =
+        "The recording stopped by itself: the microphone went away or the disk is full. What was recorded is kept."
+    public static let recordMeeting = "Record meeting…"
+    public static let stopRecording = "Stop recording"
+    public static let startRecording = "Start recording"
+    public static let recordingMeeting = "Recording a meeting"
+    public static let newMeeting = "Record a meeting"
+    public static let meetingTitleField = "Title"
+    public static let meetingParticipants = "Participants"
+    public static let meetingParticipantsHint = "Optional, helps to spell names"
+    public static let meetingLanguage = "Language"
+    public static let meetingConsent = "Tell everyone that you are recording. Keep the lid open: a closed Mac stops recording."
+    public static func defaultMeetingTitle(_ date: Date) -> String {
+        "Meeting \(date.formatted(.dateTime.day().month(.abbreviated).hour().minute()))"
+    }
+    public static let noMeetings = "No meetings yet"
+    public static let selectMeeting = "Select a meeting"
+    public static let meetingsPrivacy =
+        "The audio stays on this Mac. The transcript goes to your coding agent, which writes the minutes."
+    public static let meetingMinutes = "Minutes"
+    public static let meetingTranscript = "Transcript"
+    public static let writeMinutesAgain = "Write minutes again"
+    public static let deleteMeeting = "Delete meeting…"
+    public static func deleteMeetingTitle(_ title: String) -> String {
+        "Delete “\(DisplayText.clean(title, max: 80))”?"
+    }
+    public static let deleteForGood = "Delete"
+    public static let deleteMeetingMessage = "The recording, the transcript and the minutes are deleted. This cannot be undone."
+    public static let meetingRecordingHint = "Recording. The minutes are written after you stop."
+    public static let meetingLeftOver = "This recording was not finished."
+    public static let useRecording = "Use what was recorded"
+    public static func meetingState(_ state: Meeting.State, isLive: Bool) -> String {
+        switch state {
+        case .recording: isLive ? "Recording" : "Not finished"
+        case .queued: "Waiting"
+        case .transcribing: "Transcribing"
+        case .summarizing: "Writing minutes"
+        case .ready: "Ready"
+        case .failed: "Failed"
+        case .unknown: "Unknown"
+        }
+    }
+    public static func meetingProgress(_ state: Meeting.State) -> String {
+        switch state {
+        case .transcribing: "Transcribing on this Mac…"
+        case .summarizing: "Your coding agent is writing the minutes…"
+        default: "Waiting for Suica's background agent…"
+        }
+    }
+    public static func meetingFacts(_ meeting: Meeting) -> String {
+        let date = meeting.date.formatted(date: .abbreviated, time: .shortened)
+        let length = meeting.durationSeconds.map { "\(max(1, Int((Double($0) / 60).rounded()))) min" }
+        let people = meeting.participants.isEmpty ? nil : DisplayText.clean(meeting.participants, max: 200)
+        return [date, length, people].compactMap { $0 }.joined(separator: " · ")
+    }
+    public static let microphoneRefused = "Suica may not use the microphone. Allow it in System Settings, then record again."
+    public static let openMicrophoneSettings = "Open Settings"
+    public static let speechSetupTitle = "Set up speech recognition"
+    public static let speechSetupDetail =
+        "Transcripts are made on this Mac with whisper.cpp. You can record before this is done and try again later."
+    public static let downloadingSpeechModel = "Downloading the speech model…"
+    public static func downloadSpeechModel(_ bytes: Int) -> String {
+        "Download the speech model (\(bytes / 1_000_000) MB)"
+    }
+    public static let copy = "Copy"
+    public static let copied = "Copied"
+    public static let checkAgain = "Check again"
+
     public static let appName = "Suica"
     public static let running = "Polling"
     public static let paused = "Paused"
@@ -811,6 +882,7 @@ public enum Copy {
         case "review": "Agent Review"
         case "fix": "Agent Fix"
         case "lessons": "Lessons"
+        case "meeting": "Meeting minutes"
         case "office": "Office"
         default: key.prefix(1).uppercased() + key.dropFirst()
         }
