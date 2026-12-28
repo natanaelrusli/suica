@@ -561,6 +561,8 @@ async function reviewCommand(argv: readonly string[]): Promise<number> {
         graphql: glabRunner(config.gitlab),
         post: glabPost(config.gitlab),
         postJson: glabPostJson(config.gitlab),
+        notifier: createNotifier(),
+        alerts: loadAlerts(config.teams.templatesPath ?? defaultTemplatesPath()),
       },
       id,
       mode,
@@ -736,11 +738,7 @@ async function messageCommand(key: string): Promise<number> {
 async function approveCommand(key: string, sha: string): Promise<number> {
   const { gitlab } = loadConfig(defaultConfigPath());
   const log = createLogger();
-  const outcome = await approveMergeRequest(
-    { post: glabPost(gitlab), rest: glabRest(gitlab), log, now: Date.now },
-    key,
-    sha,
-  );
+  const outcome = await approveMergeRequest({ post: glabPost(gitlab), log }, key, sha);
   if (outcome === "approved") await resolveOwnThreads({ graphql: glabRunner(gitlab), log }, key);
   process.stdout.write(`${actionJson(outcome)}\n`);
   return outcome === "approved" ? 0 : 1;

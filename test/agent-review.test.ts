@@ -2051,6 +2051,7 @@ describe("postAgentReview and discardAgentReview", () => {
       store: h.db,
       config: CONFIG,
       now: () => NOW,
+      notifier: h.deps.notifier,
       graphql: () => Promise.resolve(detailRaw()),
       log: silent,
       rest: (path: string) =>
@@ -2390,7 +2391,10 @@ describe("postAgentReview and discardAgentReview", () => {
         { id: "gid://gitlab/Discussion/5", author: "me" },
       ]);
       const { deps } = approvingDeps(h, { gitlab });
-      expect(await postAgentReview(deps, id)).toBe("posted");
+      // Resolving takes long; the recorded time must stay the approval's.
+      const now = () => (gitlab.resolved.length === 0 ? NOW : NOW + 90_000);
+      expect(await postAgentReview({ ...deps, now }, id)).toBe("posted");
+      expect(h.db.agentApprovalTimes("g/p!7")).toEqual([NOW]);
       expect(gitlab.resolved).toEqual(["gid://gitlab/Discussion/1", "gid://gitlab/Discussion/5"]);
       expect(h.db.getAgentReview(id)?.detail).toBe(
         `Approved as you at commit ${SHA.slice(0, 8)}. Resolved 2 of your threads.`,

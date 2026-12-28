@@ -162,6 +162,7 @@ function harness(verdict: ApprovalVerdict | Error = { approve: true, reason: "on
   const approvals: string[] = [];
   const prompts: string[] = [];
   const row = posted("g/p!1");
+  let clock = 100;
   const deps = {
     store: {
       rereviewBases: () => new Map([["g/p!1", row]]),
@@ -182,7 +183,7 @@ function harness(verdict: ApprovalVerdict | Error = { approve: true, reason: "on
       error: () => undefined,
       debug: () => undefined,
     },
-    now: () => 100,
+    now: () => clock,
     discussions: () => Promise.resolve([thread(true, ["author", "Accepted risk."])]),
     judge: (prompt: string) => {
       prompts.push(prompt);
@@ -192,7 +193,10 @@ function harness(verdict: ApprovalVerdict | Error = { approve: true, reason: "on
       approvals.push(`${key} ${sha}`);
       return Promise.resolve("approved" as const);
     },
-    resolveOwnThreads: () => Promise.resolve("Resolved 1 of your threads."),
+    resolveOwnThreads: () => {
+      clock += 90_000;
+      return Promise.resolve("Resolved 1 of your threads.");
+    },
   };
   return { deps, transitions, logs, approvals, prompts };
 }
@@ -208,15 +212,10 @@ describe("createApprovalRecheck", () => {
     // Recorded before the threads are resolved, and again with their count at the same time.
     const note = `Approved as you after rechecking the review and discussion at commit ${HEAD.slice(0, 8)}.`;
     const approval = { approve: true, reason: "only Minor left." };
-    expect(h.transitions).toEqual(
-      [note, `${note} Resolved 1 of your threads.`].map((detail) => [
-        4,
-        ["posted"],
-        "posted",
-        { approved: true, approval, detail },
-        100,
-      ]),
-    );
+    expect(h.transitions).toEqual([
+      [4, ["posted"], "posted", { approved: true, approval, detail: note }, 100],
+      [4, ["posted"], "posted", { detail: `${note} Resolved 1 of your threads.` }, 100],
+    ]);
     expect(h.logs).toContainEqual([
       "approval rechecked",
       { mr_key: "g/p!1", approve: true, outcome: "approved" },

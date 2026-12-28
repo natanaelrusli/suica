@@ -331,8 +331,8 @@ export interface ReviewDeps {
   readonly alerts?: AlertTemplates;
 }
 
-/** Tells the Owner of an approval that could not be withdrawn; without them only the row says so. */
-type PostAlerts = Partial<Pick<ReviewDeps, "notifier" | "alerts">>;
+/** Tells the Owner of an approval that could not be withdrawn. */
+type PostAlerts = Pick<ReviewDeps, "notifier" | "alerts">;
 
 const ALERT_MR_TITLE_MAX = 80;
 const ALERT_REASON_MAX = 120;
@@ -1498,9 +1498,8 @@ async function approveAfterPost(
     if (outcome !== "kept") {
       deps.log.info("agent review approval withdrawal", { id: row.id, mr_key: row.mrKey, outcome });
     }
-    if (outcome === "failed" && deps.notifier !== undefined) {
-      const title = row.mrTitle ?? row.mrKey;
-      await notifyQuietly({ ...deps, notifier: deps.notifier }, "alert.unapprove-failed", title);
+    if (outcome === "failed") {
+      await notifyQuietly(deps, "alert.unapprove-failed", row.mrTitle ?? row.mrKey);
     }
     const notes = [
       detail,
@@ -1532,15 +1531,15 @@ async function approveAfterPost(
   deps.log.info("agent review approval", { id: row.id, mr_key: row.mrKey, outcome, stands });
   // Recorded before the threads are resolved, and that time kept: it tells whose approval it is.
   const at = deps.now();
-  const record = (approved: boolean, note: string): void => {
-    const fields = { approved, detail: [detail, note].filter(Boolean).join(" ") };
-    deps.store.transitionAgentReview(row.id, ["posted"], "posted", fields, at);
+  const record = (note: string, fields: { approved?: boolean } = {}): void => {
+    const text = [detail, note].filter(Boolean).join(" ");
+    deps.store.transitionAgentReview(row.id, ["posted"], "posted", { ...fields, detail: text }, at);
   };
-  if (outcome !== "approved" && !stands) return record(false, APPROVAL_DETAIL[outcome]);
+  if (outcome !== "approved" && !stands) return record(APPROVAL_DETAIL[outcome]);
   const note = `${stands ? "Your earlier approval stands" : "Approved as you"} at commit ${row.headSha.slice(0, 8)}.`;
-  record(true, note);
+  record(note, { approved: true });
   const resolved = resolvedNote(await resolveOwnThreads(deps, row.mrKey));
-  if (resolved !== "") record(true, `${note} ${resolved}`);
+  if (resolved !== "") record(`${note} ${resolved}`);
 }
 
 export function resolvedNote(threads: ResolveOutcome): string {

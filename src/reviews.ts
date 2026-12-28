@@ -913,21 +913,16 @@ const HTTP_CONFLICT = 409;
 /**
  * Approves the MR as the Owner, only at `sha`: GitLab answers 409 when the source branch moved
  * since the Owner loaded it, so a push the Owner has not seen is never approved. A call that timed
- * out may still have worked: it did when GitLab shows an approval given since.
+ * out counts as failed even if it worked: the Owner may have approved by hand while it waited, and
+ * taking that for the agent's would let a re-review withdraw it.
  */
 export async function approveMergeRequest(
-  deps: {
-    readonly post: PostRunner;
-    readonly rest: RestRunner;
-    readonly log: Logger;
-    readonly now: () => number;
-  },
+  deps: { readonly post: PostRunner; readonly log: Logger },
   key: string,
   sha: string,
 ): Promise<ApproveOutcome> {
   const parts = parseMrKey(key);
   if (parts === undefined || !SHA_PATTERN.test(sha)) return "bad-request";
-  const asked = deps.now();
   try {
     await deps.post(
       `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approve`,
@@ -937,9 +932,7 @@ export async function approveMergeRequest(
     if (!(error instanceof FetchFailure)) throw error;
     if (error.httpStatus === HTTP_CONFLICT) return "head-changed";
     deps.log.warn("approve failed", { kind: error.kind, httpStatus: error.httpStatus ?? null });
-    if (error.kind !== "gitlab-unreachable") return "failed";
-    const approvedAt = await ownApprovalTime(deps, key).catch(() => null);
-    return approvedAt !== null && approvedAt >= asked ? "approved" : "failed";
+    return "failed";
   }
   return "approved";
 }
@@ -962,24 +955,6 @@ const approvalsSchema = z.object({
 const RECORDED_WITHIN_MS = 60_000;
 const CLOCK_SKEW_MS = 10_000;
 
-/** When the MR was approved as the Owner, NaN when GitLab does not say; null without an approval. */
-async function ownApprovalTime(
-  deps: { readonly rest: RestRunner },
-  key: string,
-): Promise<number | null> {
-  const parts = parseMrKey(key);
-  if (parts === undefined) throw new Error("bad MR key");
-  const approvals = approvalsSchema.parse(
-    await deps.rest(
-      `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`,
-    ),
-  );
-  if (!approvals.user_has_approved) return null;
-  const me = await fetchCurrentUsername(deps.rest);
-  const mine = approvals.approved_by.find((each) => each.user.username === me);
-  return Date.parse(mine?.approved_at ?? "");
-}
-
 /**
  * Whose approval the MR has now, of the two that approve as the Owner. GitLab shows both alike, so
  * only one given just before a time in `recordedAt` (`Store.agentApprovalTimes`) is the agent's.
@@ -989,8 +964,18 @@ async function standingApproval(
   key: string,
   recordedAt: readonly number[],
 ): Promise<"none" | "agent" | "owner"> {
-  const approvedAt = await ownApprovalTime(deps, key);
-  if (approvedAt === null) return "none";
+  const parts = parseMrKey(key);
+  if (parts === undefined) throw new Error("bad MR key");
+  const approvals = approvalsSchema.parse(
+    await deps.rest(
+      `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`,
+    ),
+  );
+  if (!approvals.user_has_approved) return "none";
+  const me = await fetchCurrentUsername(deps.rest);
+  const mine = approvals.approved_by.find((each) => each.user.username === me);
+  // NaN, so never the agent's, when GitLab does not say.
+  const approvedAt = Date.parse(mine?.approved_at ?? "");
   if (
     recordedAt.some(
       (at) => approvedAt >= at - RECORDED_WITHIN_MS && approvedAt <= at + CLOCK_SKEW_MS,
@@ -1000,7 +985,7 @@ async function standingApproval(
   }
   deps.log.info("approval counts as the owner's", {
     mr_key: key,
-    approved_at: Number.isNaN(approvedAt) ? null : approvedAt,
+    approved_at: mine?.approved_at ?? null,
   });
   return "owner";
 }

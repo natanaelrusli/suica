@@ -271,7 +271,10 @@ export function planTeams(input: PlanInput): TeamsPlan {
       posted !== undefined &&
       (held
         ? now - posted.postedAt >= REREVIEW_NOTICE_QUIET_MS
-        : round.myNotes > round.noticedNotes || now - posted.postedAt >= config.noticeDebounceMs);
+        : // At once with the approval it announces, or that would be a chat of its own.
+          (reapproved && approvedNow) ||
+          round.myNotes > round.noticedNotes ||
+          now - posted.postedAt >= config.noticeDebounceMs);
     if (live && posted !== undefined && pending && due) {
       intents.push({
         dedupeKey: `findings:${posted.id}`,
@@ -305,7 +308,8 @@ export function planTeams(input: PlanInput): TeamsPlan {
     const waiting = pending && !due && variant !== "notice.approved";
     if (live && variant !== undefined && settled && !waiting) {
       intents.push({
-        dedupeKey: `notice:${mr.key}:${myState}:${myNotes}`,
+        // The head tells an approval from one given before a push, without a note in between.
+        dedupeKey: `notice:${mr.key}:${myState}:${myNotes}${variant === "notice.approved" ? `:${mr.headSha ?? ""}` : ""}`,
         kind: "notice",
         variant,
         mr: intentMr(mr),

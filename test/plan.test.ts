@@ -221,7 +221,7 @@ describe("review notices (flow C)", () => {
     const settled = plan({ snapshot: current, state: withRound(round()) });
     expect(settled.intents).toEqual([
       {
-        dedupeKey: "notice:g/p!7:APPROVED:0",
+        dedupeKey: `notice:g/p!7:APPROVED:0:${current.reviewRequested[0]?.headSha ?? ""}`,
         kind: "notice",
         variant: "notice.approved",
         mr: {
@@ -388,6 +388,28 @@ describe("review notices (flow C)", () => {
     expect(held.roundUpdates).toEqual([]);
     const due = plan({ snapshot: current, state: state(NOW - 30 * MINUTE) });
     expect(due.intents.map((i) => i.variant)).toEqual(["notice.refindings"]);
+  });
+
+  it("announces a re-approval and its re-review in one chat, also when its notes are not counted", () => {
+    const result = plan({
+      snapshot: snapshot({ reviewRequested: [theirs("APPROVED")] }),
+      state: withRound(round({ myState: "UNAPPROVED", announcedReview: 3 }), {
+        ...posted(4, NOW - MINUTE),
+        rereview: true,
+        approved: true,
+      }),
+    });
+    expect(result.intents.map((i) => i.variant)).toEqual(["notice.reapproved"]);
+    expect(result.roundUpdates[0]?.round).toMatchObject({ noticedState: "APPROVED" });
+  });
+
+  it("gives an approval after a push another key, so the outbox does not take it for the first", () => {
+    const key = (headSha: string) =>
+      plan({
+        snapshot: snapshot({ reviewRequested: [{ ...theirs("APPROVED"), headSha }] }),
+        state: withRound(round()),
+      }).intents[0]?.dedupeKey;
+    expect(key("a")).not.toBe(key("b"));
   });
 
   it("announces an approval again once the one before it was taken back", () => {

@@ -673,12 +673,6 @@ describe("fetchMrDetail", () => {
 describe("approveMergeRequest", () => {
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   const log = createLogger({ write: () => undefined });
-  const ASKED = Date.parse("2026-12-28T12:00:00Z");
-  const deps = {
-    log,
-    now: () => ASKED,
-    rest: (): Promise<unknown> => Promise.reject(new Error("called")),
-  };
   const rejecting = (httpStatus?: number) => (): Promise<unknown> =>
     Promise.reject(new FetchFailure("gitlab-error", "glab failed", httpStatus));
 
@@ -688,61 +682,30 @@ describe("approveMergeRequest", () => {
       calls.push([path, fields]);
       return Promise.resolve({});
     };
-    await expect(approveMergeRequest({ ...deps, post }, "g/sub/p!7", SHA)).resolves.toBe(
-      "approved",
-    );
+    await expect(approveMergeRequest({ post, log }, "g/sub/p!7", SHA)).resolves.toBe("approved");
     expect(calls).toEqual([["projects/g%2Fsub%2Fp/merge_requests/7/approve", { sha: SHA }]]);
   });
 
   it("reports a push the Owner has not seen", async () => {
-    await expect(
-      approveMergeRequest({ ...deps, post: rejecting(409) }, "g/p!7", SHA),
-    ).resolves.toBe("head-changed");
+    await expect(approveMergeRequest({ post: rejecting(409), log }, "g/p!7", SHA)).resolves.toBe(
+      "head-changed",
+    );
   });
 
   it("reports any other GitLab failure as failed", async () => {
-    await expect(
-      approveMergeRequest({ ...deps, post: rejecting(401) }, "g/p!7", SHA),
-    ).resolves.toBe("failed");
-    await expect(approveMergeRequest({ ...deps, post: rejecting() }, "g/p!7", SHA)).resolves.toBe(
+    await expect(approveMergeRequest({ post: rejecting(401), log }, "g/p!7", SHA)).resolves.toBe(
+      "failed",
+    );
+    await expect(approveMergeRequest({ post: rejecting(), log }, "g/p!7", SHA)).resolves.toBe(
       "failed",
     );
   });
 
   it("refuses a malformed key or commit without calling GitLab", async () => {
     const post = (): Promise<unknown> => Promise.reject(new Error("called"));
-    await expect(approveMergeRequest({ ...deps, post }, "nope", SHA)).resolves.toBe("bad-request");
-    await expect(approveMergeRequest({ ...deps, post }, "g/p!7", "-X DELETE")).resolves.toBe(
+    await expect(approveMergeRequest({ post, log }, "nope", SHA)).resolves.toBe("bad-request");
+    await expect(approveMergeRequest({ post, log }, "g/p!7", "-X DELETE")).resolves.toBe(
       "bad-request",
-    );
-  });
-
-  it.each([
-    ["given since: the call worked", 2_000, "approved"],
-    ["older than the call", -60_000, "failed"],
-    ["missing", null, "failed"],
-  ] as const)("after a timeout, with an approval %s", async (_, after, expected) => {
-    const post = (): Promise<unknown> =>
-      Promise.reject(new FetchFailure("gitlab-unreachable", "timed out"));
-    const rest = (path: string): Promise<unknown> =>
-      Promise.resolve(
-        path === "user"
-          ? { username: "me" }
-          : {
-              user_has_approved: after !== null,
-              approved_by:
-                after === null
-                  ? []
-                  : [
-                      {
-                        approved_at: new Date(ASKED + after).toISOString(),
-                        user: { username: "me" },
-                      },
-                    ],
-            },
-      );
-    await expect(approveMergeRequest({ ...deps, post, rest }, "g/p!7", SHA)).resolves.toBe(
-      expected,
     );
   });
 });

@@ -150,12 +150,7 @@ export function createRuntime(configPath: string, signal?: AbortSignal): Runtime
         },
         prompt,
       ),
-    approve: (key, sha) =>
-      approveMergeRequest(
-        { post: glabPost(config.gitlab), rest: glabRest(config.gitlab), log, now: Date.now },
-        key,
-        sha,
-      ),
+    approve: (key, sha) => approveMergeRequest({ post: glabPost(config.gitlab), log }, key, sha),
     resolveOwnThreads: async (key) =>
       resolvedNote(await resolveOwnThreads({ graphql: run, log }, key)),
   });
