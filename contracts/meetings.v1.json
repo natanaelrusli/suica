@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "meeting": {
+    "version": 1,
+    "id": "YYYYMMDD-HHMMSS-xxxx, UTC time and four hexadecimal digits",
+    "title": "string, 1 to 200 characters",
+    "participants": "string, may be empty, at most 1000 characters",
+    "language": "id, en or auto",
+    "createdAt": "Unix epoch milliseconds",
+    "updatedAt": "Unix epoch milliseconds",
+    "durationSeconds": "integer, or null until the recording is transcribed",
+    "status": "recording, queued, transcribing, summarizing, ready or failed",
+    "detail": "why it failed, for the Owner; empty otherwise"
+  },
+  "commands": {
+    "create": {
+      "syntax": "suica meetings create --json",
+      "stdin": { "title": "string", "participants": "string", "language": "id, en or auto" },
+      "success": { "status": "ok", "meeting": "meeting", "audioPath": "where to record to, a CAF" }
+    },
+    "list": {
+      "syntax": "suica meetings list --json",
+      "success": { "status": "ok", "meetings": ["meeting, newest first"] }
+    },
+    "show": {
+      "syntax": "suica meetings show <id> --json",
+      "success": {
+        "status": "ok",
+        "meeting": "meeting",
+        "transcript": "text or null",
+        "minutes": "Markdown or null",
+        "folder": "absolute path of the meeting's folder"
+      }
+    },
+    "finish": "suica meetings finish <id> --json -> {status:'ok',meeting}; recording to queued, refused without audio",
+    "retry": "suica meetings retry <id> --json -> {status:'ok',meeting}; failed or ready to queued, keeps a finished transcript",
+    "delete": "suica meetings delete <id> --json -> {status:'ok'}; refused while transcribing or summarizing"
+  },
+  "errors": {
+    "bad-request": { "status": "bad-request", "message": "string" },
+    "missing": { "status": "not-found", "message": "meeting not found" }
+  }
+}

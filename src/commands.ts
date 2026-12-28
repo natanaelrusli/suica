@@ -89,6 +89,7 @@ import type { OutboxKind } from "./teams/types.ts";
 import { fetchMessageContext, parseMessageRequest } from "./teams/manual.ts";
 import { readChat } from "./office/chat.ts";
 import { buildBrainstormPrompt } from "./ideas/brainstorm.ts";
+import { meetingsCommand } from "./meetings/command.ts";
 import { geminiResumeId, sendToSession } from "./office/send.ts";
 import { adaptersFor, collectOffice } from "./office/collect.ts";
 import { collectAttention } from "./office/attention.ts";
@@ -111,7 +112,7 @@ import { VERSION } from "./version.ts";
 import { lastWorkingDay, standupDraft, unfinishedWork } from "./work.ts";
 
 const USAGE =
-  "usage: suica <version|once|status|state|stats|usage|usage agents --json|office --json|office attention --json|office chat <agent> <sessionId> --json|office send <agent> <sessionId> --json (message on stdin)|ideas list|show|create|update|archive|restore|note|link-plan|link-session|prompt --json|pause|resume|pending [--all]|send <id> [--json]|skip <id> [--json]|retry <id> [--json]|clear <id|yours|others|all> [--json]|selftest|message <key> --json (request on stdin)|reviews --json|mr <key> --json|mr approve <key> <sha> --json|mr comment <key> --json (body on stdin)|mr close <key> --json|mr merge <key> <sha> [--squash] [--remove-source-branch] [--when-pipeline-succeeds] --json (message on stdin)|review options [--cli <id>] --json|review queue <key> [--skill <name>] [--model <name>] [--auto] --json|review post <id> [--inline|--comment] --json|review discard <id> --json|review cancel <id> --json|fix list --json|fix queue <key> [--pipeline] --json|fix watch <key> --json|fix unwatch <key> --json|fix confirm <id> --json (edits on stdin)|fix retry <id> --json (note on stdin)|fix discard <id> --json|fix cancel <id> --json|fix replies <id> --json|config show --json|config set --json|templates show --json|templates set --json|gitlab check <host> --json|lessons mcp|lessons install [--yes] [--json]|lessons uninstall [--json]|lessons status --json|lessons export [--zip <file>] [--json]|lessons list --json|lessons usage --json|lessons show <id> --json|lessons archive <id> --json|lessons merge <keep> <gone> --json|update check --json|update apply --json|agent install [--json]|agent uninstall|agent restart --json|cleanup --json|ports list --json|ports stop <pid> <start-time> <ports-csv> [--force] --json|worktrees list <repo> [target] --json|worktrees fetch <repo> <target> --json|worktrees remove <repo> <path> <target> <target-commit> <branch> <head> <refreshed-at> --json|worktrees prune <repo> --json|work list <repo>... --json|work standup <repo>... --json>\n";
+  "usage: suica <version|once|status|state|stats|usage|usage agents --json|office --json|office attention --json|office chat <agent> <sessionId> --json|office send <agent> <sessionId> --json (message on stdin)|ideas list|show|create|update|archive|restore|note|link-plan|link-session|prompt --json|meetings list --json|meetings create --json (request on stdin)|meetings show|finish|retry|delete <id> --json|pause|resume|pending [--all]|send <id> [--json]|skip <id> [--json]|retry <id> [--json]|clear <id|yours|others|all> [--json]|selftest|message <key> --json (request on stdin)|reviews --json|mr <key> --json|mr approve <key> <sha> --json|mr comment <key> --json (body on stdin)|mr close <key> --json|mr merge <key> <sha> [--squash] [--remove-source-branch] [--when-pipeline-succeeds] --json (message on stdin)|review options [--cli <id>] --json|review queue <key> [--skill <name>] [--model <name>] [--auto] --json|review post <id> [--inline|--comment] --json|review discard <id> --json|review cancel <id> --json|fix list --json|fix queue <key> [--pipeline] --json|fix watch <key> --json|fix unwatch <key> --json|fix confirm <id> --json (edits on stdin)|fix retry <id> --json (note on stdin)|fix discard <id> --json|fix cancel <id> --json|fix replies <id> --json|config show --json|config set --json|templates show --json|templates set --json|gitlab check <host> --json|lessons mcp|lessons install [--yes] [--json]|lessons uninstall [--json]|lessons status --json|lessons export [--zip <file>] [--json]|lessons list --json|lessons usage --json|lessons show <id> --json|lessons archive <id> --json|lessons merge <keep> <gone> --json|update check --json|update apply --json|agent install [--json]|agent uninstall|agent restart --json|cleanup --json|ports list --json|ports stop <pid> <start-time> <ports-csv> [--force] --json|worktrees list <repo> [target] --json|worktrees fetch <repo> <target> --json|worktrees remove <repo> <path> <target> <target-commit> <branch> <head> <refreshed-at> --json|worktrees prune <repo> --json|work list <repo>... --json|work standup <repo>... --json>\n";
 const TEAMS_DISABLED = "teams is disabled: set teams.enabled to true in the config\n";
 const SHOWN_WITH_ALL = 50;
 
@@ -1399,6 +1400,11 @@ async function ideasCommand(argv: readonly string[]): Promise<number> {
 async function main(argv: readonly string[]): Promise<number> {
   const command = argv[0];
   if (command === "ideas") return ideasCommand(argv);
+  if (command === "meetings") {
+    const code = await meetingsCommand(argv, () => readLimitedStdin(MAX_REQUEST_BYTES));
+    if (code === undefined) process.stderr.write(USAGE);
+    return code ?? 2;
+  }
   if (command === "version" || command === "--version") {
     process.stdout.write(`${VERSION}\n`);
     return 0;
