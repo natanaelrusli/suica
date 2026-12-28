@@ -210,6 +210,7 @@ private func state(paused: Bool = false, reviewing: [String] = [], fixing: [Runn
     #expect(ids(NotchAgents(attention: nil, sessions: sessions)) == ["claude", "t3", "gemini", "works"])
     // Never the same one twice.
     #expect(shown([asks("claude", "claude")]) == ["t3", "gemini", "works"])
+    #expect(shown([asks("works", "claude")]) == ["claude", "t3", "gemini"])
     #expect(shown([asks("thread", "t3")]) == ["claude", "gemini", "works"])
 
     // Four rows together, at most three of them waiting threads.

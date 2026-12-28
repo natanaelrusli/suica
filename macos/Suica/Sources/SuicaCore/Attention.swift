@@ -168,11 +168,9 @@ public struct NotchAgents: Equatable, Sendable {
         let listed = attention?.waiting ?? []
         // A T3 Code thread has another id than its session, so while one is listed its sessions could be the same.
         let hasT3 = listed.contains { $0.source == "t3" }
-        let asking = (sessions ?? []).filter { session in
-            session.status == .waiting && !listed.contains { $0.id == session.sessionId }
-                && !(hasT3 && session.isInT3Code)
-        }
-        let working = (sessions ?? []).filter { $0.status == .working }
+        let others = (sessions ?? []).filter { session in !listed.contains { $0.id == session.sessionId } }
+        let asking = others.filter { $0.status == .waiting && !(hasT3 && $0.isInT3Code) }
+        let working = others.filter { $0.status == .working }
         self.sessions = Array((asking + working).prefix(4 - waiting.count))
     }
 
