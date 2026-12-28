@@ -120,7 +120,7 @@ describe("migrate-to-suica.sh", () => {
     expect(calls).toContain(LABEL);
     expect(calls).toContain(`${LABEL}.menubar`);
     expect(output).toContain("now run scripts/install-cli.sh, suica agent install");
-  });
+  }, 30_000); // runs a dozen freshly written scripts: 0.5s alone, over 5s in the full suite
 
   it("says already migrated and changes nothing on a second run", () => {
     const box = sandbox();
