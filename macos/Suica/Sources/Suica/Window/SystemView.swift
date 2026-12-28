@@ -2,7 +2,7 @@ import Charts
 import SuicaCore
 import SwiftUI
 
-/// How hard this Mac is working: CPU, memory, disk, network, battery and heat, and the processes
+/// The health of the SSD and battery, then how hard this Mac is working: CPU, memory, disk, network, battery and heat, and the processes
 /// using the most. It samples every two seconds while it is on screen and keeps nothing after.
 struct SystemView: View {
     @State private var model = SystemModel()
@@ -70,6 +70,14 @@ struct SystemView: View {
             // A grid, so the two cards of a row end on one line.
             Grid(horizontalSpacing: metrics.gap, verticalSpacing: metrics.gap) {
                 GridRow {
+                    if readout.battery != nil {
+                        driveHealthCard
+                        batteryHealthCard
+                    } else {
+                        driveHealthCard.gridCellColumns(2)
+                    }
+                }
+                GridRow {
                     cpuCard(readout)
                     memoryCard(readout)
                 }
@@ -87,6 +95,8 @@ struct SystemView: View {
                 }
             }
         } else {
+            driveHealthCard
+            if readout.battery != nil { batteryHealthCard }
             cpuCard(readout)
             memoryCard(readout)
             networkCard
@@ -179,7 +189,6 @@ struct SystemView: View {
             } else {
                 Text(Copy.noData).foregroundStyle(.tertiary)
             }
-            if let drive = model.health?.drive { healthLine(Copy.driveHealth(drive), level: drive.level) }
         }
     }
 
@@ -190,16 +199,45 @@ struct SystemView: View {
             if let minutes = battery.minutesLeft {
                 Text(Copy.timeLeft(minutes)).font(.caption).foregroundStyle(.secondary)
             }
-            if let health = model.health?.battery { healthLine(Copy.batteryHealth(health), level: health.level) }
         }
     }
 
-    private func healthLine(_ text: String, level: HealthLevel) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            StatusDot(color: Self.color(level), active: level == .attention || level == .failing)
-            Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    private var driveHealthCard: some View {
+        let drive = model.health?.drive
+        return healthCard(
+            Copy.driveHealth, symbol: "internaldrive", level: drive?.level,
+            verdict: drive.map { Copy.driveVerdict($0.level) }, share: drive?.lifeLeft,
+            shareText: drive?.lifeLeft.map(Copy.lifeLeft), facts: drive.map(Copy.driveFacts),
+            advice: drive.flatMap { Copy.driveAdvice($0.level) })
+    }
+
+    private var batteryHealthCard: some View {
+        let battery = model.health?.battery
+        return healthCard(
+            Copy.batteryHealth, symbol: "battery.100percent", level: battery?.level,
+            verdict: battery.map { Copy.batteryVerdict($0.level) }, share: battery?.maximumCapacity,
+            shareText: battery?.maximumCapacity.map(Copy.ofOriginalCapacity), facts: battery.map(Copy.batteryFacts),
+            advice: nil)
+    }
+
+    private func healthCard(
+        _ title: String, symbol: String, level: HealthLevel?, verdict: String?, share: Double?, shareText: String?,
+        facts: String?, advice: String?
+    ) -> some View {
+        let color = Self.color(level ?? .unknown)
+        return Card(title: title, symbol: symbol, fillsHeight: wide) {
+            HStack(spacing: 8) {
+                if let level {
+                    StatusDot(color: color, active: level == .attention || level == .failing)
+                }
+                Figure(
+                    value: verdict ?? (model.health == nil ? Copy.measuring : Copy.readingUnavailable),
+                    detail: shareText)
+            }
+            if let share { UsageBar(share: share, color: color) }
+            if let advice { Text(advice).font(.callout.weight(.semibold)).foregroundStyle(color) }
+            if let facts, !facts.isEmpty { Text(facts).font(.caption).foregroundStyle(.secondary) }
         }
-        .accessibilityElement(children: .combine)
     }
 
     private func thermalCard(_ readout: SystemReadout) -> some View {

@@ -23,6 +23,8 @@ public struct DriveHealth: Equatable, Sendable {
     public var celsius: Int?
     /// Reads or writes the drive could not correct.
     public var mediaErrors: Int?
+
+    public var lifeLeft: Double? { lifeUsed.map { max(1 - $0, 0) } }
 }
 
 public struct HardwareHealth: Equatable, Sendable {

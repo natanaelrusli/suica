@@ -100,21 +100,35 @@ import Testing
 
     // MARK: Copy
 
-    @Test func describesTheFigures() {
+    @Test func describesTheBattery() {
+        let health = BatteryHealth(level: .good, maximumCapacity: 0.87, cycles: 75)
+        #expect(Copy.batteryVerdict(health.level) == "Normal")
+        #expect(Copy.batteryVerdict(.attention) == "Service recommended")
+        #expect(Copy.batteryFacts(health) == "75 charge cycles")
+        #expect(Copy.batteryFacts(BatteryHealth(level: .good, maximumCapacity: nil, cycles: 1)) == "1 charge cycle")
+    }
+
+    @Test func describesTheDrive() {
+        #expect(Copy.driveVerdict(.good) == "Healthy")
+        #expect(Copy.driveAdvice(.good) == nil)
+        #expect(Copy.driveAdvice(.failing) == "Back up your data now.")
         #expect(
-            Copy.batteryHealth(BatteryHealth(level: .good, maximumCapacity: 0.87, cycles: 75))
-                == "Health normal · 87% of original capacity · 75 cycles")
-        #expect(
-            Copy.batteryHealth(BatteryHealth(level: .attention, maximumCapacity: nil, cycles: 1))
-                == "Service recommended · 1 cycle")
-        #expect(
-            Copy.driveHealth(
+            Copy.driveFacts(
                 DriveHealth(
                     level: .good, lifeUsed: 0.03, bytesWritten: 45_175_180_288_000, celsius: 49, mediaErrors: 0))
-                == "SSD healthy · 3% of rated life used · \(Copy.diskBytes(45_175_180_288_000)) written · 49 °C")
+                == "\(Copy.diskBytes(45_175_180_288_000)) written · 49 °C · No media errors")
         #expect(
-            Copy.driveHealth(
-                DriveHealth(level: .attention, lifeUsed: 0.1, bytesWritten: nil, celsius: nil, mediaErrors: 2))
-                == "SSD needs attention: back up your data · 10% of rated life used · 2 media errors")
+            Copy.driveFacts(
+                DriveHealth(level: .attention, lifeUsed: nil, bytesWritten: nil, celsius: nil, mediaErrors: 2))
+                == "2 media errors")
+    }
+
+    @Test func lifeLeftNeverGoesBelowZero() {
+        func left(_ used: Double?) -> Double? {
+            DriveHealth(level: .good, lifeUsed: used, bytesWritten: nil, celsius: nil, mediaErrors: nil).lifeLeft
+        }
+        #expect(left(0.25) == 0.75)
+        #expect(left(1.2) == 0)
+        #expect(left(nil) == nil)
     }
 }
