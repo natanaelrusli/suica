@@ -556,6 +556,18 @@ describe("review notices (flow C)", () => {
     expect(result.roundUpdates).toEqual([]);
     expect(result.keepRounds).toEqual([]);
   });
+
+  it("keeps the round of an MR that becomes a draft, so its approval is not announced again after", () => {
+    const state = withRound(round({ myState: "APPROVED", noticedState: "APPROVED" }));
+    const approved = { ...theirs("APPROVED"), headSha: "pushed" };
+    const draft = plan({
+      snapshot: snapshot({ reviewRequested: [{ ...approved, draft: true }] }),
+      state,
+    });
+    expect(draft).toMatchObject({ intents: [], roundUpdates: [], keepRounds: [KEY] });
+    const ready = plan({ snapshot: snapshot({ reviewRequested: [approved] }), state });
+    expect(ready.intents).toEqual([]);
+  });
 });
 
 describe("Teams baseline", () => {

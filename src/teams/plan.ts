@@ -206,7 +206,11 @@ export function planTeams(input: PlanInput): TeamsPlan {
   }
 
   for (const mr of snapshot.reviewRequested) {
-    if (mr.draft) continue;
+    if (mr.draft) {
+      // Kept as it is, so what was announced before the draft is not announced again after it.
+      if (state.rounds.has(mr.key)) keepRounds.push(mr.key);
+      continue;
+    }
     keepRounds.push(mr.key);
     const myState = myReviewState(snapshot, mr);
     const myNotes = mr.notes.filter(
