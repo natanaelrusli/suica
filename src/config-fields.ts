@@ -250,7 +250,7 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
     path: ["review", "approve"],
     type: "bool",
     label: "Approve automatically when ready",
-    help: "Approve the MR as you at the reviewed commit, and resolve your threads, once an Agent Review is ready to approve (review.approveWhen). Such a review is posted at once, even with Posting set to approval. Off: approve with one click in the app",
+    help: "Approve the MR as you at the reviewed commit, and resolve your threads, once an Agent Review is ready to approve (review.approveWhen). Such a review is posted at once, even with Posting set to approval. A re-review that finds a problem above Minor takes the agent's approval back, never one you gave. Off: approve with one click in the app",
   },
   {
     path: ["review", "approveWhen"],

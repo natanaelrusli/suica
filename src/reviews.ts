@@ -3,7 +3,7 @@ import type { RereviewWaitingJson } from "./agent-rereview.ts";
 import { APPROVED, UNREVIEWED } from "./domain.ts";
 import type { MergeRequest, Person, Pipeline, Reviewer, Snapshot } from "./domain.ts";
 import { isGeneratedFile } from "./generated-files.ts";
-import { FetchFailure } from "./gitlab.ts";
+import { fetchCurrentUsername, FetchFailure } from "./gitlab.ts";
 import type { GraphqlRunner, PostRunner, RestRunner } from "./gitlab.ts";
 import { approves } from "./approval-judge.ts";
 import { extractFindings, uniqueFindingNumbers } from "./inline-review.ts";
@@ -935,7 +935,28 @@ export async function approveMergeRequest(
   return "approved";
 }
 
-const approvalsSchema = z.object({ user_has_approved: z.boolean() });
+const approvalsSchema = z.object({
+  user_has_approved: z.boolean(),
+  approved_by: z.array(
+    z.object({
+      approved_at: z.string().nullish(),
+      user: z.object({ username: z.string() }),
+    }),
+  ),
+});
+
+async function fetchApprovals(
+  rest: RestRunner,
+  key: string,
+): Promise<z.infer<typeof approvalsSchema>> {
+  const parts = parseMrKey(key);
+  if (parts === undefined) throw new Error("bad MR key");
+  return approvalsSchema.parse(
+    await rest(
+      `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`,
+    ),
+  );
+}
 
 /**
  * True when the MR has the Owner's approval now: GitLab refuses to approve twice with the same
@@ -945,17 +966,74 @@ export async function approvalStands(
   deps: { readonly rest: RestRunner; readonly log: Logger },
   key: string,
 ): Promise<boolean> {
-  const parts = parseMrKey(key);
-  if (parts === undefined) return false;
   try {
-    const path = `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/approvals`;
-    return approvalsSchema.parse(await deps.rest(path)).user_has_approved;
+    return (await fetchApprovals(deps.rest, key)).user_has_approved;
   } catch (error) {
     deps.log.warn("approval not read", {
       mr_key: key,
       reason: error instanceof Error ? error.name : "unknown",
     });
     return false;
+  }
+}
+
+/**
+ * The agent records its approval once GitLab has it and the threads are resolved: 0.4 to 17 seconds
+ * after GitLab's `approved_at` in 120 approvals. The other side allows for clocks that differ.
+ */
+const RECORDED_WITHIN_MS = 60_000;
+const CLOCK_SKEW_MS = 10_000;
+
+/** `kept`: there is no approval, or it is not known to be the agent's. */
+export type WithdrawOutcome = "withdrawn" | "kept" | "failed";
+
+/**
+ * Takes back the approval the agent gave as the Owner. GitLab shows both as the Owner's, so only one
+ * given just before a time in `recordedAt` (`Store.agentApprovalTimes`) is the agent's; any other
+ * stays. `withdrawn` only when GitLab shows the approval gone. Never throws.
+ */
+export async function withdrawApproval(
+  deps: { readonly rest: RestRunner; readonly post: PostRunner; readonly log: Logger },
+  key: string,
+  recordedAt: readonly number[],
+): Promise<WithdrawOutcome> {
+  const parts = parseMrKey(key);
+  if (parts === undefined || recordedAt.length === 0) return "kept";
+  const failed = (step: string, error: unknown): void => {
+    deps.log.warn("approval not withdrawn", {
+      mr_key: key,
+      step,
+      reason: error instanceof Error ? error.name : "unknown",
+    });
+  };
+  try {
+    const before = await fetchApprovals(deps.rest, key);
+    if (!before.user_has_approved) return "kept";
+    const me = await fetchCurrentUsername(deps.rest);
+    const mine = before.approved_by.find((each) => each.user.username === me);
+    const approvedAt = Date.parse(mine?.approved_at ?? "");
+    const byAgent = recordedAt.some(
+      (at) => approvedAt >= at - RECORDED_WITHIN_MS && approvedAt <= at + CLOCK_SKEW_MS,
+    );
+    if (!byAgent) return "kept";
+  } catch (error) {
+    failed("read", error);
+    return "failed";
+  }
+  try {
+    await deps.post(
+      `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}/unapprove`,
+      {},
+    );
+  } catch (error) {
+    // A timeout or an unexpected answer may still have worked: the read below decides.
+    failed("unapprove", error);
+  }
+  try {
+    return (await fetchApprovals(deps.rest, key)).user_has_approved ? "failed" : "withdrawn";
+  } catch (error) {
+    failed("verify", error);
+    return "failed";
   }
 }
 

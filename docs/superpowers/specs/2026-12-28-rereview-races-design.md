@@ -30,14 +30,22 @@ An MR can change at any moment between the start of a review and its last commen
 
 Since the Owner's decision of 2026-12-28 an MR the agent approved as the Owner is re-reviewed after a push like any other. An approval given by hand still stops re-reviews.
 
-- GitLab does not say who pressed the button, so an MR counts as approved by the agent once any of its reviews has `approved = 1` (`agentApprovedKeys`), not only the newest: a re-review that finds problems is posted unapproved while the approval stands, and the push after it needs a review too. An approval given by hand after an agent approval was taken back therefore counts as the agent's.
+- GitLab does not say who pressed the button, so an MR counts as approved by the agent once any of its reviews has `approved = 1` (`agentApprovedKeys`), not only the newest: a re-review that finds problems is posted unapproved while the approval stands, and the push after it needs a review too. An approval given by hand after someone else took the agent's back therefore counts as the agent's.
 - GitLab refuses a second approval while the first stands. All six approvals it had refused until 2026-12-28 were of this kind. The agent then reads `/approvals`, and records the review as approved when the approval stands.
 - The Review Notice with a re-review's findings is dropped only for an approval the Author has not heard of yet. One announced earlier was given to older commits.
+
+### Withdrawing the approval
+
+With `review.approve`, a posted review that finds a serious problem takes back the approval the agent gave earlier (Owner's decision of 2026-12-28), so the MR cannot be merged on it.
+
+- Serious: the review's own text leaves something above Minor (whatever `review.approveWhen` is) and the review is not ready to approve. A judge that failed is not enough.
+- The agent's own: GitLab shows both approvals as the Owner's, so its `approved_at` must fall in the 60 seconds before the agent recorded an approval (0.4 to 17 seconds in 120 approvals). Otherwise, or without `approved_at`, the approval stays.
+- Done only when GitLab shows the approval gone. If not, the review's detail says to check GitLab; it is not tried again.
+- The MR's reviews then lose their `approved` mark, so an approval after that counts as given by hand.
 
 ## Kept as it was
 
 - An MR the Owner approved by hand is not re-reviewed (Owner's decision of 2026-10-20). GitLab refuses the approval when the head moved (409).
-- The agent never takes an approval back: one it gave stays on GitLab when a later re-review finds problems.
 - A discarded review is not followed up, and a run that failed for good is not retried on its own.
 - A change of the description alone queues a new run only while the review has not been posted.
 - Once the first comment is sent, the rest follow: half a review is worse than one that names the commit it read.

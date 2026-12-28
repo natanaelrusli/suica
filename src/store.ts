@@ -132,7 +132,7 @@ export interface AgentReviewRow {
   readonly previousSha: string | null;
   /** SHA-256 of the MR description the review read; null until the run, and on older rows. */
   readonly descriptionSha: string | null;
-  /** True when the agent approved the MR after posting this review. */
+  /** True when the agent approved the MR after posting this review and has not withdrawn that since. */
   readonly approved: boolean;
   /** The approval judge's verdict (`review.approveBy: agent`); null when the parser decides. */
   readonly approval: ApprovalVerdict | null;
@@ -279,8 +279,12 @@ export interface Store {
   ): number | undefined;
   /** Every MR that has a review row of any status. */
   agentReviewedKeys(): Set<string>;
-  /** MRs the agent approved as the Owner after one of its reviews, however long ago. */
+  /** MRs the agent approved as the Owner after one of its reviews and did not withdraw, however long ago. */
   agentApprovedKeys(): Set<string>;
+  /** When the agent recorded its approvals of the MR, in epoch milliseconds, seconds after GitLab's own time. */
+  agentApprovalTimes(mrKey: string): number[];
+  /** Forgets the agent's approvals of the MR, once withdrawn: an approval from then on is the Owner's. */
+  clearAgentApprovals(mrKey: string): void;
   /** The review running now, if any, and the queue in the order it runs. */
   /** Every running review, oldest first, and the queue in run order. */
   agentReviewActivity(): { running: AgentReviewRow[]; queued: AgentReviewRow[] };
@@ -1139,6 +1143,19 @@ export function openStore(path: string): Store {
         rows("SELECT DISTINCT mr_key FROM agent_review WHERE approved = 1").map((row) =>
           text(row, "mr_key"),
         ),
+      );
+    },
+
+    agentApprovalTimes(mrKey) {
+      return db
+        .prepare("SELECT updated_at FROM agent_review WHERE mr_key = ? AND approved = 1")
+        .all(mrKey)
+        .map((row) => integer(row, "updated_at"));
+    },
+
+    clearAgentApprovals(mrKey) {
+      db.prepare("UPDATE agent_review SET approved = 0 WHERE mr_key = ? AND approved = 1").run(
+        mrKey,
       );
     },
 

@@ -40,7 +40,12 @@ import {
   versionsSchema,
 } from "./review-input.ts";
 import type { GraphqlRunner, PostJsonRunner, PostRunner, RestRunner } from "./gitlab.ts";
-import { extractFindings, placeFinding, summaryWithout } from "./inline-review.ts";
+import {
+  extractFindings,
+  isReadyToApprove,
+  placeFinding,
+  summaryWithout,
+} from "./inline-review.ts";
 import type { Finding, ThreadPosition } from "./inline-review.ts";
 import type { Logger } from "./log.ts";
 import { detectModelClis, resolveModelCli } from "./model-cli.ts";
@@ -64,8 +69,15 @@ import {
   fetchMrDetail,
   parseMrKey,
   resolveOwnThreads,
+  withdrawApproval,
 } from "./reviews.ts";
-import type { ApproveOutcome, DiffFileJson, MrDetailJson, ResolveOutcome } from "./reviews.ts";
+import type {
+  ApproveOutcome,
+  DiffFileJson,
+  MrDetailJson,
+  ResolveOutcome,
+  WithdrawOutcome,
+} from "./reviews.ts";
 import type { AgentReviewRow, Store, TokenPurpose } from "./store.ts";
 import { resumeReviewPosting } from "./review-post.ts";
 import { sanitizeForGitLab } from "./review-sanitize.ts";
@@ -1438,12 +1450,19 @@ const APPROVAL_DETAIL: Record<Exclude<ApproveOutcome, "approved">, string> = {
   "bad-request": "Not approved: the reviewed commit is unknown.",
 };
 
+const WITHDRAW_DETAIL: Record<WithdrawOutcome, string> = {
+  withdrawn: "Withdrew the approval the agent gave earlier.",
+  kept: "",
+  failed: "The approval the agent gave earlier may still stand: check GitLab.",
+};
+
 /**
  * With `review.approve`, approves the MR as the Owner at the reviewed commit once a review that is
  * ready to approve (by the judge's verdict, else `review.approveWhen`) is posted, then resolves the
  * Owner's own threads. GitLab refuses a second approval, so when the agent approved the MR before
  * and that approval still stands, this review counts as approved too. Any other refusal, or the
- * judge's reason for holding it up, is noted on the row; an approval is never retried.
+ * judge's reason for holding it up, is noted on the row; an approval is never retried. A review with
+ * a problem above Minor takes back the approval the agent gave the MR earlier, never the Owner's own.
  */
 async function approveAfterPost(
   deps: Pick<ReviewDeps, "store" | "now" | "log" | "graphql" | "rest"> & {
@@ -1455,12 +1474,25 @@ async function approveAfterPost(
 ): Promise<void> {
   if (!deps.config.review.approve || row.headSha === null || row.body === null) return;
   if (!approves(row.body, row.approval, deps.config.review.approveWhen)) {
-    if (row.approval !== null) {
+    // The review itself must show a serious problem: a judge that failed also does not approve.
+    const outcome = isReadyToApprove(row.body, "minor")
+      ? "kept"
+      : await withdrawApproval(deps, row.mrKey, deps.store.agentApprovalTimes(row.mrKey));
+    if (outcome === "withdrawn") deps.store.clearAgentApprovals(row.mrKey);
+    if (outcome !== "kept") {
+      deps.log.info("agent review approval withdrawn", { id: row.id, mr_key: row.mrKey, outcome });
+    }
+    const notes = [
+      detail,
+      row.approval === null ? "" : `Not approved: ${row.approval.reason}`,
+      WITHDRAW_DETAIL[outcome],
+    ].filter(Boolean);
+    if (row.approval !== null || outcome !== "kept") {
       deps.store.transitionAgentReview(
         row.id,
         ["posted"],
         "posted",
-        { detail: [detail, `Not approved: ${row.approval.reason}`].filter(Boolean).join(" ") },
+        { detail: notes.join(" ") },
         deps.now(),
       );
     }

@@ -2480,7 +2480,7 @@ describe("postAgentReview and discardAgentReview", () => {
       const { deps } = approvingDeps(h, { refuse: true, gitlab });
       const rest = (path: string) =>
         path === "projects/g%2Fp/merge_requests/7/approvals"
-          ? Promise.resolve({ user_has_approved: stands })
+          ? Promise.resolve({ user_has_approved: stands, approved_by: [] })
           : deps.rest(path);
       expect(await postAgentReview({ ...deps, rest }, id)).toBe("posted");
       expect(h.db.getAgentReview(id)).toMatchObject({
@@ -2490,6 +2490,96 @@ describe("postAgentReview and discardAgentReview", () => {
           : "Not approved: GitLab refused the approval.",
       });
       expect(gitlab.resolved).toHaveLength(approved ? 1 : 0);
+    });
+
+    describe("withdrawing the agent's approval", () => {
+      const GIVEN = new Date(NOW - 5_000).toISOString();
+      /** A posted re-review of an MR the agent approved at NOW, with GitLab's approval at `givenAt`. */
+      async function rereviewed(
+        body: string,
+        options: {
+          givenAt?: string | null;
+          unapprove?: "works" | "ignored" | "works-but-throws";
+          config?: typeof APPROVING;
+          verdict?: { approve: boolean; reason: string };
+        } = {},
+      ) {
+        const { h, id } = await readyWith(body, true);
+        const before = h.db.rereviewBase("g/p!7", id)?.id ?? 0;
+        h.db.transitionAgentReview(before, ["posted"], "posted", { approved: true }, NOW);
+        if (options.verdict !== undefined) {
+          h.db.transitionAgentReview(id, ["ready"], "ready", { approval: options.verdict }, NOW);
+        }
+        let stands = true;
+        const unapproved: string[] = [];
+        const base = approvingDeps(
+          h,
+          options.config === undefined ? {} : { config: options.config },
+        );
+        const deps = {
+          ...base.deps,
+          rest: (path: string) =>
+            path === "projects/g%2Fp/merge_requests/7/approvals"
+              ? Promise.resolve({
+                  user_has_approved: stands,
+                  approved_by: stands
+                    ? [
+                        { approved_at: GIVEN, user: { username: "bob" } },
+                        {
+                          approved_at: options.givenAt === undefined ? GIVEN : options.givenAt,
+                          user: { username: "me" },
+                        },
+                      ]
+                    : [],
+                })
+              : base.deps.rest(path),
+          post: (path: string, fields: Readonly<Record<string, string>>) => {
+            if (!path.endsWith("/unapprove")) return base.deps.post(path, fields);
+            unapproved.push(path);
+            if (options.unapprove !== "ignored") stands = false;
+            return options.unapprove === "works-but-throws"
+              ? Promise.reject(new FetchFailure("gitlab-error", "not JSON"))
+              : Promise.resolve({});
+          },
+        };
+        expect(await postAgentReview(deps, id)).toBe("posted");
+        return { db: h.db, detail: h.db.getAgentReview(id)?.detail, unapproved };
+      }
+
+      it.each(["works", "works-but-throws"] as const)(
+        "takes it back once a re-review with a serious problem is posted (%s)",
+        async (unapprove) => {
+          const { db, detail, unapproved } = await rereviewed(MAJOR_REVIEW, { unapprove });
+          expect(unapproved).toEqual(["projects/g%2Fp/merge_requests/7/unapprove"]);
+          expect(detail).toContain("Withdrew the approval the agent gave earlier.");
+          // An approval from now on is the Owner's.
+          expect(db.agentApprovedKeys()).toEqual(new Set());
+        },
+      );
+
+      it("says to check GitLab when the approval is still there", async () => {
+        const { db, detail } = await rereviewed(OPEN_REREVIEW, { unapprove: "ignored" });
+        expect(detail).toContain("may still stand: check GitLab.");
+        expect(db.agentApprovedKeys()).toEqual(new Set(["g/p!7"]));
+      });
+
+      it.each([
+        ["you gave it by hand, later", { givenAt: new Date(NOW + 60_000).toISOString() }],
+        ["you gave it by hand, earlier", { givenAt: new Date(NOW - 3_600_000).toISOString() }],
+        ["GitLab does not say when it was given", { givenAt: null }],
+        ["review.approve is off", { config: NOT_APPROVING }],
+      ])("leaves it alone when %s", async (_, options) => {
+        const { detail, unapproved } = await rereviewed(MAJOR_REVIEW, options);
+        expect(unapproved).toEqual([]);
+        expect(detail).not.toContain("approval the agent gave");
+      });
+
+      it("leaves it alone when only the judge failed, or only Minor problems are left", async () => {
+        const verdict = { approve: false, reason: "the agent that decides failed." };
+        const { detail, unapproved } = await rereviewed(MINOR_REVIEW, { verdict });
+        expect(unapproved).toEqual([]);
+        expect(detail).toContain("Not approved: the agent that decides failed.");
+      });
     });
 
     it("keeps the review posted when the approval call itself throws", async () => {
