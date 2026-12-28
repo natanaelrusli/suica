@@ -159,11 +159,19 @@ public struct QueuedReview: Codable, Equatable, Sendable {
     public let id: Int
     public let mrKey: String
     public let mrTitle: String?
+    /// Epoch milliseconds: when it tries again after a failure; nil when it waits for its turn.
+    public let retryAt: Int?
 
-    public init(id: Int, mrKey: String, mrTitle: String?) {
+    public init(id: Int, mrKey: String, mrTitle: String?, retryAt: Int? = nil) {
         self.id = id
         self.mrKey = mrKey
         self.mrTitle = mrTitle
+        self.retryAt = retryAt
+    }
+
+    /// Nil once that time has come: then it waits for its turn like the others.
+    public var retryDate: Date? {
+        retryAt.map { Date(timeIntervalSince1970: Double($0) / 1000) }.flatMap { $0 > .now ? $0 : nil }
     }
 }
 
@@ -185,6 +193,39 @@ public struct ReviewActivity: Codable, Equatable, Sendable {
     public var allRunning: [RunningReview] { runningReviews ?? running.map { [$0] } ?? [] }
 }
 
+/// An Agent Fix in progress.
+public struct RunningFix: Codable, Equatable, Sendable {
+    public let id: Int
+    public let mrKey: String
+    /// Nil until the run has read the MR.
+    public let mrTitle: String?
+
+    public init(id: Int, mrKey: String, mrTitle: String?) {
+        self.id = id
+        self.mrKey = mrKey
+        self.mrTitle = mrTitle
+    }
+}
+
+/// A finished Agent Review.
+public struct RecentReview: Codable, Equatable, Sendable {
+    public let id: Int
+    public let mrKey: String
+    public let mrTitle: String?
+    /// True once its comments are on the MR; false while they wait for the Owner.
+    public let posted: Bool
+    /// Epoch milliseconds.
+    public let at: Int
+
+    public init(id: Int, mrKey: String, mrTitle: String?, posted: Bool, at: Int) {
+        self.id = id
+        self.mrKey = mrKey
+        self.mrTitle = mrTitle
+        self.posted = posted
+        self.at = at
+    }
+}
+
 public struct AgentState: Codable, Equatable, Sendable {
     public let version: Int
     public let paused: Bool
@@ -194,10 +235,15 @@ public struct AgentState: Codable, Equatable, Sendable {
     public let teams: TeamsSection?
     /// Nil from an agent without Agent Review.
     public let agentReview: ReviewActivity?
+    /// The Agent Fixes that run now; nil from an older agent.
+    public let runningFixes: [RunningFix]?
+    /// The MRs the agent reviewed last, newest first; nil from an older agent.
+    public let recentReviews: [RecentReview]?
 
     public init(
         version: Int, paused: Bool, baselineDone: Bool, trackedAuthored: Int, reviewRequested: Int,
-        teams: TeamsSection?, agentReview: ReviewActivity? = nil
+        teams: TeamsSection?, agentReview: ReviewActivity? = nil, runningFixes: [RunningFix]? = nil,
+        recentReviews: [RecentReview]? = nil
     ) {
         self.version = version
         self.paused = paused
@@ -206,6 +252,8 @@ public struct AgentState: Codable, Equatable, Sendable {
         self.reviewRequested = reviewRequested
         self.teams = teams
         self.agentReview = agentReview
+        self.runningFixes = runningFixes
+        self.recentReviews = recentReviews
     }
 }
 

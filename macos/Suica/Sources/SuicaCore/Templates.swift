@@ -197,6 +197,7 @@ public enum AlertPreview {
         "review.reason": "the model CLI timed out after 20 minutes",
         "fix.threads": "3",
         "fix.reason": "the model gave no answer block",
+        "merge.reason": "ada konflik dengan branch tujuan",
     ]
 
     /// The title (first line) and body (the rest) of an alert template.

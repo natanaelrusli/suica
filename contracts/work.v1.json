@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "checkouts": [
+    {
+      "path": "/Users/me/dev/api",
+      "branch": "feat/export",
+      "changed": 3,
+      "unpushed": 2,
+      "upstream": "tracked",
+      "lastCommitAt": 1792148400000
+    },
+    {
+      "path": "/Users/me/dev/notes",
+      "branch": null,
+      "changed": 1,
+      "unpushed": null,
+      "upstream": "none",
+      "lastCommitAt": null
+    },
+    {
+      "path": "/Users/me/dev/web",
+      "branch": "feat/old",
+      "changed": 0,
+      "unpushed": 6,
+      "upstream": "gone",
+      "lastCommitAt": 1792062000000
+    }
+  ],
+  "scanned": 12,
+  "failed": ["/Users/me/dev/moved-away"]
+}

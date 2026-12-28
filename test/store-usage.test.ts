@@ -50,18 +50,21 @@ describe("token usage", () => {
     expect(store.loadTokenUsage(0)).toEqual([]);
     store.close();
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()?.["user_version"]).toBe(22);
+    expect(check.prepare("PRAGMA user_version").get()?.["user_version"]).toBe(23);
     check.close();
   });
 });
 
 describe("agent reviews", () => {
-  it("marks runs cut off by a stop as failed and leaves the rest alone", () => {
+  it("queues runs cut off by a crash again, up to a limit, and leaves the rest alone", () => {
     const store = openStore(tempDb());
     const running = store.queueAgentReview("g/p!1", "manual", NOW) ?? 0;
     const queued = store.queueAgentReview("g/p!2", "auto", NOW) ?? 0;
     store.transitionAgentReview(running, ["queued"], "running", {}, NOW);
-    expect(store.failInterruptedAgentReviews(NOW + 1)).toBe(1);
+    expect(store.recoverInterruptedAgentReviews(NOW + 1, 2)).toBe(1);
+    expect(store.getAgentReview(running)).toMatchObject({ status: "queued", startedAt: null });
+    store.transitionAgentReview(running, ["queued"], "running", {}, NOW);
+    expect(store.recoverInterruptedAgentReviews(NOW + 1, 2)).toBe(1);
     expect(store.getAgentReview(running)).toMatchObject({ status: "failed", updatedAt: NOW + 1 });
     expect(store.getAgentReview(running)?.detail).toMatch(/interrupted/);
     expect(store.getAgentReview(queued)?.status).toBe("queued");
@@ -126,7 +129,35 @@ describe("schema 7", () => {
     });
     store.close();
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()?.["user_version"]).toBe(22);
+    expect(check.prepare("PRAGMA user_version").get()?.["user_version"]).toBe(23);
     check.close();
+  });
+});
+
+describe("recentAgentReviews", () => {
+  it("lists each MR's newest finished review, newest first, without running, failed or posting ones", () => {
+    const store = openStore(tempDb());
+    const review = (
+      key: string,
+      to: "ready" | "posted" | "failed" | "posting",
+      at: number,
+    ): void => {
+      const id = store.queueAgentReview(key, "auto", at) ?? 0;
+      store.transitionAgentReview(id, ["queued"], to, {}, at);
+    };
+    review("g/p!1", "posted", 10);
+    review("g/p!2", "ready", 20);
+    review("g/p!3", "failed", 30);
+    review("g/p!4", "posting", 40);
+    review("g/p!1", "posted", 50);
+    review("g/p!5", "posted", 5);
+    store.queueAgentReview("g/p!6", "auto", 60);
+    expect(
+      store.recentAgentReviews(2).map((row) => [row.mrKey, row.status, row.updatedAt]),
+    ).toEqual([
+      ["g/p!1", "posted", 50],
+      ["g/p!2", "ready", 20],
+    ]);
+    store.close();
   });
 });

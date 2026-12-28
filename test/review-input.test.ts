@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { assertReviewCoverage, loadReviewInput } from "../src/review-input.ts";
-import { RunFailure } from "../src/review-runner.ts";
+import { RetryableFailure, RunFailure } from "../src/review-runner.ts";
 import type { ReviewInput } from "../src/review-input.ts";
 import type { MrDetailJson } from "../src/reviews.ts";
 
@@ -50,16 +50,21 @@ describe("loadReviewInput", () => {
     ).rejects.toBeInstanceOf(RunFailure);
     expect(fake.calls).toEqual([]);
   });
-  it.each([{ versions: [version(1, "c".repeat(40))] }, { versions: [version(1), version(2)] }])(
-    "rejects missing or duplicate matching head versions",
-    async ({ versions }) => {
-      const fake = runner([versions]);
-      await expect(loadReviewInput(fake.rest, { ...detail, headSha: head })).rejects.toBeInstanceOf(
-        RunFailure,
-      );
-      expect(fake.calls).toHaveLength(1);
-    },
-  );
+  it("asks for another try while GitLab has no version for the head", async () => {
+    const fake = runner([[version(1, "c".repeat(40))]]);
+    await expect(loadReviewInput(fake.rest, { ...detail, headSha: head })).rejects.toBeInstanceOf(
+      RetryableFailure,
+    );
+    expect(fake.calls).toHaveLength(1);
+  });
+  it("takes the newest version when the target branch changed under the same head", async () => {
+    const fake = runner([
+      [version(9), version(8)],
+      response([{ old_path: "a.ts", new_path: "a.ts", diff: "@@ -1 +1 @@\n-a\n+b\n" }]),
+    ]);
+    const input = await loadReviewInput(fake.rest, { ...detail, headSha: head });
+    expect(input.versionId).toBe(9);
+  });
   it.each([{ too_large: true }, { collapsed: true }])(
     "rejects omitted text marked unavailable",
     async (flag) => {

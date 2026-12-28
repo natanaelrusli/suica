@@ -56,11 +56,15 @@ export interface PollDeps {
   readonly collectLessons?: (snapshot: Snapshot, previous: PreviousState) => Promise<void>;
   /** Tells the Owner about failed pipelines of their MRs and queues Pipeline Fixes. Never throws. */
   readonly watchPipelines?: (snapshot: Snapshot) => Promise<void>;
+  /** Tells the Owner about MRs of theirs that became ready to merge or blocked. Never throws. */
+  readonly watchMerges?: (snapshot: Snapshot) => Promise<void>;
   /**
    * Looks a username up in GitLab, so the statistics can show the names of people no open MR
    * shows any more; undefined when GitLab knows no such user. May throw.
    */
   readonly lookupPerson?: (username: string) => Promise<Person | undefined>;
+  /** Tells the macOS app that a poll starts (true) or has ended (false). Never throws. */
+  readonly signalPolling?: (polling: boolean) => Promise<void>;
   /** Milliseconds since the epoch; the poll log stamps and times each poll with it. */
   readonly now: () => number;
 }
@@ -221,11 +225,9 @@ async function runTeams(
 
 /** How a poll ended, for the poll log: the failure that ended it, if any. */
 interface PollOutcome {
-  readonly status: PollStatus;
+  readonly status: Exclude<PollStatus, "paused">;
   readonly failure: FailureKind | null;
 }
-
-const PAUSED: PollOutcome = { status: "paused", failure: null };
 
 /**
  * One poll cycle. Order matters: events are delivered first and state is committed next, so a
@@ -235,7 +237,6 @@ const PAUSED: PollOutcome = { status: "paused", failure: null };
  */
 async function runPoll(deps: PollDeps, start: number): Promise<PollOutcome> {
   const { store, notifier, failures, log, config } = deps;
-  if (store.isPaused()) return PAUSED;
 
   let snapshot: Snapshot;
   try {
@@ -306,6 +307,7 @@ async function runPoll(deps: PollDeps, start: number): Promise<PollOutcome> {
   await queueFixes(deps, snapshot, previous);
   if (previous.baselineDone) await deps.collectLessons?.(snapshot, previous);
   await deps.watchPipelines?.(snapshot);
+  await deps.watchMerges?.(snapshot);
   await runTeams(deps, snapshot, previous);
   await lookUpNames(deps);
   log.debug("poll complete", {
@@ -340,9 +342,16 @@ async function lookUpNames(deps: PollDeps): Promise<void> {
 
 /** Runs one poll and logs it, unless polling is paused. A history problem never changes the result. */
 export async function pollOnce(deps: PollDeps): Promise<PollStatus> {
+  if (deps.store.isPaused()) return "paused";
   const start = deps.now();
-  const { status, failure } = await runPoll(deps, start);
-  if (status === "paused") return status;
+  await deps.signalPolling?.(true);
+  let outcome: PollOutcome;
+  try {
+    outcome = await runPoll(deps, start);
+  } finally {
+    await deps.signalPolling?.(false);
+  }
+  const { status, failure } = outcome;
   try {
     deps.store.recordPoll({ at: start, status, failure, durationMs: deps.now() - start });
   } catch (error) {

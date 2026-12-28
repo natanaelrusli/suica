@@ -473,7 +473,7 @@ struct MainWindow: View {
                         let title = DisplayText.clean(item.mrTitle ?? item.mrKey, max: 120)
                         Label(title.isEmpty ? item.mrKey : title, systemImage: "bolt.circle")
                     }
-                    if running.isEmpty, let next = review.queued.first {
+                    if running.isEmpty, let next = review.queued.first(where: { $0.retryDate == nil }) {
                         let title = DisplayText.clean(next.mrTitle ?? next.mrKey, max: 120)
                         Label(Copy.nextQueuedReview(title.isEmpty ? next.mrKey : title), systemImage: "hourglass")
                     }

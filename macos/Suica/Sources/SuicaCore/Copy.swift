@@ -143,6 +143,8 @@ public enum Copy {
         case "alert.fix-pushed": "Agent Fix pushed, replies missing"
         case "alert.pipeline-failed": "Pipeline failed"
         case "alert.pipeline-fix-ready": "Pipeline Fix ready"
+        case "alert.merge-ready": "Ready to merge"
+        case "alert.merge-blocked": "Merge blocked"
         default: name
         }
     }
@@ -177,6 +179,8 @@ public enum Copy {
         case "alert.pipeline-failed": "To you, when the head pipeline of one of your MRs fails."
         case "alert.pipeline-fix-ready":
             "To you, when a fix of a failed pipeline (and no threads) waits for you to confirm and push."
+        case "alert.merge-ready": "To you, when one of your MRs becomes ready to merge."
+        case "alert.merge-blocked": "To you, when a conflict or a needed rebase blocks one of your MRs."
         default: ""
         }
     }
@@ -218,6 +222,7 @@ public enum Copy {
         case "review.reason": "Why the run failed or was skipped"
         case "fix.threads": "How many threads the fix answers"
         case "fix.reason": "Why the fix failed"
+        case "merge.reason": "What blocks the merge"
         default: name
         }
     }
@@ -448,8 +453,12 @@ public enum Copy {
     public static let cancel = "Cancel"
     public static let noAgentReview =
         "The agent has not reviewed this MR. It reviews with the skill set in review.skill, read-only, on a temporary checkout, and nothing is posted until you approve it."
-    public static func agentReviewStatus(_ status: String) -> String {
-        switch status {
+    public static let tryNow = "Try now"
+    public static func triesAgain(_ time: String) -> String { "tries again at \(time)" }
+    /// `retryTime`: when a queued review that failed tries again.
+    public static func agentReviewStatus(_ status: String, retryTime: String? = nil) -> String {
+        if let retryTime { return "Waiting: \(triesAgain(retryTime))" }
+        return switch status {
         case "queued": "Queued: starts in a few seconds"
         case "running": "Reviewing…"
         case "ready": "Ready: read it, then post or discard"
@@ -462,8 +471,9 @@ public enum Copy {
         default: status
         }
     }
-    public static func agentReviewBadge(_ status: String) -> String? {
-        switch status {
+    public static func agentReviewBadge(_ status: String, retryTime: String? = nil) -> String? {
+        if let retryTime { return "Agent review \(triesAgain(retryTime))" }
+        return switch status {
         case "queued": "Agent review queued"
         case "running": "Agent reviewing now"
         case "ready": "Agent review ready"
@@ -1421,6 +1431,53 @@ public enum Copy {
     public static let menuBarBadgePicker = "Beside the icon"
     public static let menuBarBadgeHint = "Shown while messages need you."
     public static let popoverCounters = "Show quick actions in the popover"
+    public static let notchToggle = "Show Suica around the notch"
+    public static let notchHint =
+        "On a MacBook with a notch: icons beside it show what the agent is doing. Click it for more. "
+        + "The menu bar icon hides while the notch shows Suica."
+    public static func notchNeedsYou(_ count: Int) -> String { "Needs you · \(count)" }
+    /// Teams messages that need the Owner; waiting agents are listed above the button.
+    public static func notchMessages(_ count: Int) -> String { "Messages · \(count)" }
+    public static func notchToReview(_ count: Int) -> String { "To review · \(count)" }
+    public static let notchPanel = "Suica notch panel"
+    /// Left of the notch, in a few letters: what goes on. The right side names the thread or MR.
+    public static func notchWaitingShort(_ session: WaitingSession) -> String {
+        session.kind == "question" ? "Has a question" : "Needs approval"
+    }
+    public static let notchReviewed = "Last reviewed"
+    public static let notchReviewPosted = "Posted"
+    public static let notchReviewReady = "Ready to post"
+    public static let notchFixingShort = "Fixing"
+    public static func notchFixing(_ title: String) -> String { "Fixing \(title)" }
+    public static func notchFinishedShort(_ run: FinishedRun) -> String { run.failed ? "Failed" : "Finished" }
+    /// Who waits, and for what.
+    public static func notchWaiting(_ session: WaitingSession) -> String {
+        let title = DisplayText.clean(session.title, max: 80)
+        return session.kind == "question" ? "\(title) has a question" : "\(title) needs approval"
+    }
+    public static func notchFinished(_ run: FinishedRun) -> String {
+        "\(DisplayText.clean(run.title, max: 80)) \(run.failed ? "failed" : "finished")"
+    }
+    public static func waitingSince(_ kind: String, _ time: String) -> String {
+        "\(kind == "question" ? "Asked" : "Needs approval since") \(time)"
+    }
+    public static let openT3Code = "Opens T3 Code"
+    public static let t3Unreadable = "Suica cannot read T3 Code's threads, so agents that wait there are not shown."
+    public static func limitWindow(_ window: String) -> String {
+        switch window {
+        case "five_hour": "Claude, 5 hours"
+        case "seven_day": "Claude, week"
+        default: window
+        }
+    }
+    public static func limitResets(_ time: String) -> String { "Resets \(time)" }
+    public static func limitsReadAt(_ time: String) -> String { "Last read by Claude Code \(time)" }
+    public static func notchLimit(_ limit: UsageLimit) -> String {
+        "\(limitWindow(limit.window)): \(limit.percent)% used"
+    }
+    public static func notchReviewing(_ count: Int) -> String {
+        count == 1 ? "Reviewing 1 merge request" : "Reviewing \(count) merge requests"
+    }
     public static let startPagePicker = "Open the window on"
     public static let windowHeading = "Window"
     public static let resetAppearance = "Restore defaults"

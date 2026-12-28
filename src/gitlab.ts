@@ -64,6 +64,7 @@ fragment MrFields on MergeRequest {
   author { username name }
   reviewers { nodes { username name mergeRequestInteraction { reviewState } } }
   headPipeline { iid status path }
+  detailedMergeStatus
 ${notes ? NOTES_FIELD : ""}}
 `;
 }
@@ -100,6 +101,7 @@ const mrSchema = z.object({
     .object({ iid: z.string(), status: z.string(), path: z.string().nullable() })
     .nullable()
     .optional(),
+  detailedMergeStatus: z.string().nullable().optional(),
 });
 const connectionSchema = z.object({
   pageInfo: z.object({ hasNextPage: z.boolean() }),
@@ -166,6 +168,7 @@ function toMergeRequest(node: z.infer<typeof mrSchema>): MergeRequest {
       author: note.author ?? GHOST,
     })),
     pipeline: toPipeline(node.webUrl, node.headPipeline),
+    mergeStatus: node.detailedMergeStatus ?? null,
   };
 }
 
@@ -197,7 +200,7 @@ export function parseSnapshot(raw: unknown): Snapshot {
 }
 
 const UNREACHABLE_PATTERN =
-  /timed out|timeout|no such host|connection refused|dial tcp|network is unreachable|could not resolve/;
+  /timed out|timeout|no such host|connection refused|connection reset|broken pipe|unexpected eof|: eof|tls handshake|dial tcp|network is (?:unreachable|down)|no route to host|could not resolve/;
 const AUTH_PATTERN = /\b401\b|unauthorized|not logged in|authenticat/;
 /** glab ends an HTTP error with "(HTTP 404)". */
 const HTTP_STATUS_PATTERN = /\(HTTP (\d{3})\)/;

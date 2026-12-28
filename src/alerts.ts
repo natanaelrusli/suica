@@ -24,6 +24,8 @@ export const ALERT_NAMES = [
   "alert.fix-pushed",
   "alert.pipeline-failed",
   "alert.pipeline-fix-ready",
+  "alert.merge-ready",
+  "alert.merge-blocked",
 ] as const;
 export type AlertName = (typeof ALERT_NAMES)[number];
 export type AlertTemplates = Readonly<Record<AlertName, string>>;
@@ -48,6 +50,8 @@ export const ALERT_PLACEHOLDERS: Readonly<Record<AlertName, readonly string[]>> 
   "alert.fix-pushed": ["mr.title"],
   "alert.pipeline-failed": [...MR],
   "alert.pipeline-fix-ready": ["mr.title"],
+  "alert.merge-ready": [...MR],
+  "alert.merge-blocked": [...MR, "merge.reason"],
 };
 
 /**
@@ -60,6 +64,7 @@ export const ALERT_SOUNDS: Readonly<Partial<Record<AlertName, string>>> = {
   "alert.review-ready": "Glass",
   "alert.fix-ready": "Glass",
   "alert.pipeline-fix-ready": "Glass",
+  "alert.merge-ready": "Glass",
   "alert.review-post-failed": "Basso",
   "alert.review-failed": "Basso",
   "alert.fix-failed": "Basso",
@@ -93,6 +98,8 @@ export const DEFAULT_ALERTS: AlertTemplates = {
   "alert.pipeline-failed": "🔴 Pipeline gagal: {{mr.title}}\n!{{mr.iid}} · {{mr.project}}",
   "alert.pipeline-fix-ready":
     "🛠️ Perbaikan pipeline siap\n{{mr.title}}: periksa perubahannya di Suica, lalu push.",
+  "alert.merge-ready": "🎉 Siap di-merge: {{mr.title}}\n!{{mr.iid}} · {{mr.project}}",
+  "alert.merge-blocked": "🚧 Belum bisa di-merge: {{mr.title}}\n!{{mr.iid}} · {{merge.reason}}",
 };
 
 export function isAlertName(value: string): value is AlertName {

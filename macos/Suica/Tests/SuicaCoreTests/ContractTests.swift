@@ -91,7 +91,9 @@ func outcomeSaysWhetherYouApproved(status: String, detail: String, approved: Boo
     #expect(running == RunningReview(
         id: 4, mrKey: "g/p!7", mrTitle: "Add thing", cli: "claude", model: "opus", startedAt: 1_792_148_400_000,
         latestActivity: "Reading src/a.ts"))
-    #expect(state.agentReview?.queued == [QueuedReview(id: 5, mrKey: "g/p!8", mrTitle: nil)])
+    #expect(state.agentReview?.queued == [QueuedReview(id: 5, mrKey: "g/p!8", mrTitle: nil, retryAt: 1_792_149_000_000)])
+    #expect(state.runningFixes == [RunningFix(id: 2, mrKey: "g/p!5", mrTitle: nil)])
+    #expect(state.recentReviews == [RecentReview(id: 3, mrKey: "g/p!6", mrTitle: "Fix thing", posted: true, at: 1_792_148_300_000)])
     #expect(state.agentReview?.allRunning == [running])
 }
 

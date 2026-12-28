@@ -25,6 +25,7 @@ function harness() {
   let current: Snapshot = snapshot();
   let fetchError: Error | undefined;
   let fetchCount = 0;
+  const signals: boolean[] = [];
   const store: Store = {
     ...realStore,
     commit: (next, history) => {
@@ -49,12 +50,17 @@ function harness() {
     failures: createFailureTracker(),
     log: createLogger({ write: (line) => logs.push(line), minLevel: "debug" }),
     config,
+    signalPolling: (polling) => {
+      signals.push(polling);
+      return Promise.resolve();
+    },
     now: () => 0,
   };
   return {
     store: realStore,
     sent,
     logs,
+    signals,
     poll: () => pollOnce(deps),
     fetchCount: () => fetchCount,
     setSnapshot: (next: Snapshot) => {
@@ -200,6 +206,18 @@ describe("pollOnce", () => {
     expect(h.sent[0]?.title).toBe("🔌 GitLab tidak terjangkau");
     await h.poll();
     expect(h.sent).toHaveLength(1);
+  });
+
+  it("signals the start and the end of a poll, failed ones too, and nothing while paused", async () => {
+    const h = harness();
+    await h.poll();
+    expect(h.signals).toEqual([true, false]);
+    h.setFetchError(new FetchFailure("gitlab-unreachable", "down"));
+    await h.poll();
+    expect(h.signals).toEqual([true, false, true, false]);
+    h.store.setPaused(true);
+    await h.poll();
+    expect(h.signals).toHaveLength(4);
   });
 
   it("does not touch GitLab while paused", async () => {

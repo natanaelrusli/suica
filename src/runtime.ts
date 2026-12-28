@@ -31,7 +31,9 @@ import { createLogger } from "./log.ts";
 import type { Logger } from "./log.ts";
 import { loadAlerts } from "./alerts.ts";
 import { createNotifier } from "./notifier.ts";
+import { keepAwake } from "./keep-awake.ts";
 import { createFixWorker } from "./fix-runner.ts";
+import { watchMerges } from "./merge-watch.ts";
 import { watchPipelines } from "./pipeline-watch.ts";
 import {
   approveMergeRequest,
@@ -39,6 +41,7 @@ import {
   fetchFixDetail,
   resolveOwnThreads,
 } from "./reviews.ts";
+import { signalPolling } from "./poll-signal.ts";
 import { pollOnce } from "./poller.ts";
 import type { PollDeps, PollStatus } from "./poller.ts";
 import { openStore } from "./store.ts";
@@ -116,6 +119,7 @@ export function createRuntime(configPath: string, signal?: AbortSignal): Runtime
     alerts,
     log,
     now: Date.now,
+    keepAwake,
     ...(signal === undefined ? {} : { signal }),
   });
 
@@ -164,6 +168,7 @@ export function createRuntime(configPath: string, signal?: AbortSignal): Runtime
     log,
     now: Date.now,
     statePath,
+    keepAwake,
     ...(signal === undefined ? {} : { signal }),
   });
 
@@ -222,6 +227,8 @@ export function createRuntime(configPath: string, signal?: AbortSignal): Runtime
     collectLessons: (snapshot, previous) => lessons.collectThreads(snapshot, previous.seenNotes),
     watchPipelines: (snapshot) =>
       watchPipelines({ store, config, notifier, alerts, log, now: Date.now }, snapshot),
+    watchMerges: (snapshot) => watchMerges({ store, notifier, alerts, log }, snapshot),
+    signalPolling: (polling) => signalPolling(defaultExec, polling),
     failures: createFailureTracker(),
     log,
     config,

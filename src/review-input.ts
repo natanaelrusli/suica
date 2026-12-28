@@ -54,15 +54,11 @@ export async function loadReviewInput(
   if (!key) throw new RunFailure("invalid merge request key");
   const mrPath = `projects/${encodeURIComponent(key.projectPath)}/merge_requests/${key.iid}`;
   const versions = versionsSchema.parse(await rest(`${mrPath}/versions?per_page=100`));
-  const matching = versions.filter((version) => version.head_commit_sha === detail.headSha);
-  if (matching.length !== 1) {
-    const message = "immutable diff version for fetched head is missing or ambiguous";
-    // GitLab collects a pushed commit's diff version a moment after the push: none yet is worth a retry.
-    throw matching.length === 0 ? new RetryableFailure(message) : new RunFailure(message);
-  }
-  const version = matching[0];
+  // Newest first: GitLab lists the same head again when the target branch changes, and only the newest has files.
+  const version = versions.find((each) => each.head_commit_sha === detail.headSha);
+  // GitLab collects a pushed commit's diff version a moment after the push: none yet is worth a retry.
   if (version === undefined)
-    throw new RunFailure("immutable diff version for fetched head is missing");
+    throw new RetryableFailure("GitLab has no diff version for the MR's head yet");
   const raw = versionSchema.parse(await rest(`${mrPath}/versions/${version.id}`));
   // GitLab sends `diff: ""` for both an empty new/deleted file and a binary one; the blob size tells them apart.
   const isEmptyBlob = async (file: (typeof raw.diffs)[number]): Promise<boolean> => {

@@ -32,6 +32,8 @@ export interface AgentReviewJson {
   /** Markdown as the model wrote it; GitLab gets a sanitised copy with an agent label. */
   readonly body: string | null;
   readonly detail: string;
+  /** Epoch milliseconds: when a queued review tries again after a failure (`detail` says which); else null. */
+  readonly retryAt: number | null;
   /** What the run did, oldest first: at most the last 50 steps, written while it runs. */
   readonly activity: readonly ActivityLine[];
   /** Epoch milliseconds. */
@@ -84,6 +86,8 @@ export interface ReviewActivityJson {
     readonly id: number;
     readonly mrKey: string;
     readonly mrTitle: string | null;
+    /** Epoch milliseconds: when it tries again after a failure; null when it waits for its turn. */
+    readonly retryAt: number | null;
   }[];
 }
 
@@ -103,7 +107,12 @@ export function buildReviewActivity(
   return {
     running: running[0] ?? null,
     runningReviews: running,
-    queued: activity.queued.map((row) => ({ id: row.id, mrKey: row.mrKey, mrTitle: row.mrTitle })),
+    queued: activity.queued.map(({ id, mrKey, mrTitle, retryAt }) => ({
+      id,
+      mrKey,
+      mrTitle,
+      retryAt,
+    })),
   };
 }
 
@@ -214,6 +223,7 @@ function toAgentReviewJson(
     previousSha: row.previousSha,
     body: row.body,
     detail: row.detail,
+    retryAt: row.retryAt,
     activity: row.activity,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

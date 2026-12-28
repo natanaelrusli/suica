@@ -125,7 +125,7 @@ describe("fix store", () => {
     fixes.transition(id, ["queued"], "running", { startedAt: 1100 }, 1100);
     fixes.appendActivity(id, 1150, "Cloning");
     expect(fixes.get(id)?.activity).toEqual([{ at: 1150, text: "Cloning" }]);
-    expect(fixes.interruptedRunning().map((row) => row.id)).toEqual([id]);
+    expect(fixes.running().map((row) => row.id)).toEqual([id]);
     expect(fixes.requeue(id, 1200)).toBe(true);
     expect(fixes.get(id)).toMatchObject({ status: "queued", startedAt: null, activity: [] });
     expect(fixes.nextQueued()?.id).toBe(id);

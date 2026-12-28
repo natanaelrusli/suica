@@ -149,7 +149,7 @@ export interface FixStore {
   /** The newest note id each thread of the MR was handled at. */
   handledNotes(mrKey: string): Map<string, string>;
   markHandled(mrKey: string, threads: readonly { id: string; noteId: string }[]): void;
-  interruptedRunning(): FixRow[];
+  running(): FixRow[];
   /** When the watcher last read the threads of each of the Owner's MRs. */
   watchMarks(): Map<string, number>;
   markWatched(mrKey: string, at: number): void;
@@ -438,7 +438,7 @@ export function createFixStore(db: DatabaseSync): FixStore {
       for (const each of threads) upsert.run(mrKey, each.id, each.noteId);
     },
 
-    interruptedRunning() {
+    running() {
       return many("SELECT * FROM fix_run WHERE status = 'running' ORDER BY id");
     },
 

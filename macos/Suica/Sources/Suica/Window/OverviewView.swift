@@ -251,6 +251,12 @@ struct OverviewView: View {
                             Label(DisplayText.clean(queued.mrTitle ?? queued.mrKey, max: 120), systemImage: "hourglass")
                                 .font(.caption)
                                 .lineLimit(1)
+                            if let retry = queued.retryDate {
+                                Text(Copy.triesAgain(retry.formatted(date: .omitted, time: .shortened)))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize()
+                            }
                             Spacer(minLength: 8)
                             cancelButton(id: queued.id, key: queued.mrKey)
                         }

@@ -50,6 +50,8 @@ export interface MergeRequest {
   readonly notes: readonly Note[];
   /** Null when the MR has no pipeline. */
   readonly pipeline: Pipeline | null;
+  /** GitLab's `detailedMergeStatus`: MERGEABLE, CONFLICT, NOT_APPROVED, …; null when not fetched. */
+  readonly mergeStatus: string | null;
 }
 
 export interface Snapshot {

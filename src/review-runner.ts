@@ -40,6 +40,13 @@ export class RetryableFailure extends RunFailure {
   }
 }
 
+/** The model CLI ran but gave no usable answer (stopped, crashed, empty): each new try costs a whole run. */
+export class ModelFailure extends RunFailure {}
+
+/** claude's own words for a limit that passes by itself; a run refused for one has cost nothing. */
+const BUSY =
+  /\b(?:usage|session|rate|weekly|hour) limit|hit your limit|overloaded|\b(?:429|529)\b/i;
+
 /** How hard the CLI thinks, lowest first; `review.effort` picks one. */
 export const REVIEW_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
@@ -158,12 +165,15 @@ function claudeResult(stdout: string): unknown {
 /** Reads `claude -p --output-format stream-json --verbose`: the review is in its result event. */
 export function parseClaudeOutput(stdout: string): RunResult {
   const raw = claudeResult(stdout);
-  if (raw === undefined) throw new RunFailure("claude output was not JSON");
+  if (raw === undefined) throw new ModelFailure("claude output was not JSON");
   const parsed = claudeSchema.safeParse(raw);
-  if (!parsed.success) throw new RunFailure("unexpected claude output shape");
+  if (!parsed.success) throw new ModelFailure("unexpected claude output shape");
   const { is_error: isError, result, subtype, modelUsage } = parsed.data;
   if (isError || result === undefined || result.trim() === "") {
-    throw new RunFailure(`claude did not finish the review (${subtype ?? "error"})`);
+    if (isError && BUSY.test(result ?? "")) {
+      throw new RetryableFailure("claude is over its usage limit or overloaded");
+    }
+    throw new ModelFailure(`claude did not finish the review (${subtype ?? "error"})`);
   }
   const entries = Object.entries(modelUsage ?? {});
   const models = entries.map(([, usage]) => usage);
@@ -201,7 +211,7 @@ const codexUsageSchema = z.object({
 
 /** Reads the `codex exec --json` event stream for usage; the review is the last message file. */
 export function parseCodexOutput(stdout: string, lastMessage: string): RunResult {
-  if (lastMessage.trim() === "") throw new RunFailure("codex did not finish the review");
+  if (lastMessage.trim() === "") throw new ModelFailure("codex did not finish the review");
   let tokens: RunTokens | null = null;
   for (const line of stdout.split("\n")) {
     if (!line.includes('"turn.completed"')) continue;

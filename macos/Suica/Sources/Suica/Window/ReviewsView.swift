@@ -362,7 +362,7 @@ private struct ReviewRow: View {
     /// A failed run says nothing once you approved the MR yourself.
     private func shownAgentBadge(_ review: AgentReviewInfo) -> String? {
         if myState == "APPROVED" && review.status == "failed" { return nil }
-        return Copy.agentReviewBadge(review.status)
+        return Copy.agentReviewBadge(review.status, retryTime: review.retryDate?.formatted(date: .omitted, time: .shortened))
     }
 
     /// "Not reviewed" says nothing the group does not: it is the state of every MR waiting for you.
@@ -1263,8 +1263,10 @@ private struct AgentReviewTab: View {
                 if let banner = model.agentBanner { NoticeBox(text: banner, tint: .secondary, onClose: model.dismissAgentBanner) }
                 if let review {
                     HStack(spacing: 8) {
-                        if review.isActive { ProgressView().controlSize(.small) }
-                        Text(Copy.agentReviewStatus(review.status)).font(.headline)
+                        if review.isActive && review.retryDate == nil { ProgressView().controlSize(.small) }
+                        Text(Copy.agentReviewStatus(
+                            review.status, retryTime: review.retryDate?.formatted(date: .omitted, time: .shortened)))
+                            .font(.headline)
                             .foregroundStyle(ReviewTint.agent(review.status))
                         Spacer()
                         if busy { ProgressView().controlSize(.small) }
@@ -1277,6 +1279,10 @@ private struct AgentReviewTab: View {
                                 .buttonStyle(.borderedProminent)
                                 .disabled(busy)
                         } else if review.isCancellable {
+                            if review.retryDate != nil {
+                                Button(Copy.tryNow) { Task { await model.queueAgentReview(key) } }
+                                    .disabled(busy)
+                            }
                             Button(Copy.cancelReview) { Task { await model.cancelAgentReview(key) } }
                                 .disabled(busy)
                         } else if review.status == "failed" || review.status == "skipped" {
