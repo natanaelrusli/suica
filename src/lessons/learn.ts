@@ -302,6 +302,38 @@ export function applyAnswer(
   return "applied";
 }
 
+/**
+ * The part of a bad answer that stands on its own: the findings that fit the schema, name a
+ * finding of the batch once and only Lessons of `scope`, with their rows. One wrong finding must
+ * not throw away the rest of a batch; undefined when nothing is left.
+ */
+export function salvageAnswer(
+  store: LessonStore,
+  scope: string,
+  batch: readonly OccurrenceRow[],
+  answer: unknown,
+): { rows: OccurrenceRow[]; answer: { findings: unknown[] } } | undefined {
+  const parsed = z.object({ findings: z.array(z.unknown()) }).safeParse(answer);
+  if (!parsed.success) return undefined;
+  const inBatch = new Set(batch.map((each) => each.id));
+  const known = new Set(store.lessons(scope).map((each) => each.id));
+  const taken = new Set<number>();
+  const findings: unknown[] = [];
+  for (const raw of parsed.data.findings) {
+    const each = findingAnswerSchema.safeParse(raw);
+    if (!each.success) continue;
+    const { occurrence, lesson, related } = each.data;
+    if (!inBatch.has(occurrence) || taken.has(occurrence)) continue;
+    if (lesson !== null && !known.has(lesson)) continue;
+    if (!(related ?? []).every((id) => known.has(id))) continue;
+    taken.add(occurrence);
+    findings.push(raw);
+  }
+  return findings.length === 0
+    ? undefined
+    : { rows: batch.filter((each) => taken.has(each.id)), answer: { findings } };
+}
+
 export interface LearnerDeps extends Pick<
   ReviewDeps,
   "store" | "exec" | "signal" | "now" | "detectClis" | "log"
@@ -401,24 +433,46 @@ export function createLessonLearner(deps: LearnerDeps): LessonLearner {
       log.warn("lessons run failed", { mr_key: mrKey, reason: reason(error) });
     }
     const at = deps.now();
+    let learned: readonly OccurrenceRow[] | undefined;
     if (applyAnswer(store.lessons, batch.scope, batch.rows, answer, at) === "applied") {
-      log.info("lessons learned", { mr_key: mrKey, occurrences: batch.rows.length });
-      await compactOnce(batch.scope);
-      const { vaultPath, scopes } = config.lessons;
-      try {
-        if (vaultPath !== undefined) exportVault(store.lessons, scopes, vaultPath, at);
-      } catch (error) {
-        log.warn("lessons vault not exported", { reason: reason(error) });
+      learned = batch.rows;
+    } else {
+      const part = salvageAnswer(store.lessons, batch.scope, batch.rows, answer);
+      if (
+        part !== undefined &&
+        applyAnswer(store.lessons, batch.scope, part.rows, part.answer, at) === "applied"
+      ) {
+        learned = part.rows;
       }
+    }
+    // What the answer did not cover waits for a later run, with the usual backoff.
+    const retry = (rows: readonly OccurrenceRow[]): void => {
+      const failures = Math.max(...rows.map((each) => each.failures));
+      const hours = Math.min(2 ** failures, BACKOFF_MAX_HOURS);
+      store.lessons.failBatch(
+        rows.map((each) => each.id),
+        at + hours * HOUR_MS,
+      );
+      log.warn("lessons batch failed", {
+        mr_key: mrKey,
+        retry_hours: hours,
+        occurrences: rows.length,
+      });
+    };
+    if (learned === undefined) {
+      retry(batch.rows);
       return;
     }
-    const failures = Math.max(...batch.rows.map((each) => each.failures));
-    const hours = Math.min(2 ** failures, BACKOFF_MAX_HOURS);
-    store.lessons.failBatch(
-      batch.rows.map((each) => each.id),
-      at + hours * HOUR_MS,
-    );
-    log.warn("lessons batch failed", { mr_key: mrKey, retry_hours: hours });
+    log.info("lessons learned", { mr_key: mrKey, occurrences: learned.length });
+    const left = batch.rows.filter((each) => !learned.includes(each));
+    if (left.length > 0) retry(left);
+    await compactOnce(batch.scope);
+    const { vaultPath, scopes } = config.lessons;
+    try {
+      if (vaultPath !== undefined) exportVault(store.lessons, scopes, vaultPath, at);
+    } catch (error) {
+      log.warn("lessons vault not exported", { reason: reason(error) });
+    }
   };
 
   /** One model pass when the scope's Lessons take more tokens than `lessons.tokenCap`. */

@@ -59,6 +59,10 @@ extension UnconfiguredClient: FixesClient {
     func close(key: String) async throws(AgentError) -> ActionResult { throw AgentError.launchFailed }
 }
 
+extension UnconfiguredClient: AttentionClient {
+    func attention() async throws(AgentError) -> AttentionDocument { throw AgentError.launchFailed }
+}
+
 extension UnconfiguredClient: OfficeClient {
     func office() async throws(AgentError) -> OfficeDocument { throw AgentError.launchFailed }
     func chat(agent: String, sessionId: String) async throws(AgentError) -> OfficeChatDocument {
@@ -103,6 +107,12 @@ extension UnconfiguredClient: IdeasClient {
     func ideaPrompt(ids: [Int], question: String?) async throws(AgentError) -> IdeaPromptDocument { throw AgentError.launchFailed }
 }
 
+extension UnconfiguredClient: MeetingsClient {
+    func meetings(_ arguments: [String], draft: MeetingDraft?) async throws(AgentError) -> MeetingReply {
+        throw AgentError.launchFailed
+    }
+}
+
 extension UnconfiguredClient: TemplatesClient {
     func templates() async throws(AgentError) -> TemplatesDocument { throw AgentError.launchFailed }
     func saveTemplate(name: String, text: String?) async throws(AgentError) -> TemplateSaveResult {
@@ -111,6 +121,8 @@ extension UnconfiguredClient: TemplatesClient {
 }
 
 private let refreshInterval: Duration = .seconds(30)
+/// Shorter: an agent that waits for an answer stands still until the Owner sees it.
+private let attentionInterval: Duration = .seconds(20)
 
 /// Hands the staged app to the swap script, which waits for this process to exit, then quit.
 @MainActor private func relaunchAfterUpdate(_ applied: UpdateApplied) -> Bool {
@@ -122,7 +134,7 @@ private let refreshInterval: Duration = .seconds(30)
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return false }
-    NSApp.terminate(nil)
+    LinkDelegate.quit()
     return true
 }
 
@@ -132,16 +144,50 @@ private let refreshInterval: Duration = .seconds(30)
 final class LinkDelegate: NSObject, NSApplicationDelegate {
     /// Set when the app starts, before the system can deliver the link that launched it.
     static var window: WindowModel?
+    /// The scenes' own action, kept by the menu bar label when the app starts: it opens the window from outside a
+    /// scene (the notch panel) and while the label is hidden.
+    static var openWindow: OpenWindowAction?
+    /// How many of `window.linksReceived` have opened the window. Here, not in the label: the label comes and goes
+    /// with the notch panel and would open the window again for every old link.
+    static var linksHandled = 0
     /// Set with `window`; its Drafts are what quitting asks about.
     static var documents: DocumentsModel?
+    /// Set with `window`; its recording is closed when the app quits.
+    static var meetings: MeetingsModel?
     private var asking = false
+    /// Set by `quit()`, for the one quit it asks for.
+    private static var quitRequested = false
+
+    /// Every quit of the app's own goes through here, see `applicationShouldTerminate`.
+    static func quit() {
+        quitRequested = true
+        NSApp.terminate(nil)
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let link = urls.compactMap(DeepLink.init(url:)).last { Self.window?.receive(link) }
+        guard let link = urls.compactMap(DeepLink.init(url:)).last, let window = Self.window else { return }
+        window.receive(link)
+        // The label opens the window for a link; hidden behind the notch panel, it cannot.
+        if NotchController.shared?.hidesMenuBarIcon == true {
+            Self.linksHandled = window.linksReceived
+            Self.openMainWindow()
+        }
+    }
+
+    static func openMainWindow() {
+        // As Open Suica… does: the window sets the Dock icon up when it appears.
+        openWindow?(id: "main")
+        NSApp.activate()
     }
 
     /// Quit, the menu's and the updater's alike, with Drafts asks first. The saves are async, so the answer comes later.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let requested = Self.quitRequested || NSAppleEventManager.shared().currentAppleEvent != nil
+        Self.quitRequested = false
+        // macOS quits an app whose menu bar icon goes away, also when it only makes room for the notch panel. A real
+        // quit comes from `quit()` or, from the Dock, a logout or a script, as an Apple event.
+        if !requested, NotchController.shared?.hidesMenuBarIcon == true { return .terminateCancel }
+        if Self.meetings?.recording != nil, !Self.quitsRecording() { return .terminateCancel }
         guard let documents = Self.documents, !documents.unsavedPaths.isEmpty else { return .terminateNow }
         guard !asking else { return .terminateCancel }
         asking = true
@@ -154,6 +200,19 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+
+    private static func quitsRecording() -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = Copy.quitWhileRecording
+        alert.informativeText = Copy.quitWhileRecordingDetail
+        alert.addButton(withTitle: Copy.keepRecording)  // first: Return
+        alert.addButton(withTitle: Copy.stopAndQuit)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Here, not where the quit is asked for: a quit the Owner takes back must not end the recording.
+    func applicationWillTerminate(_ notification: Notification) { Self.meetings?.stopForQuit() }
 
     private static func ask(_ paths: [String]) -> QuitChoice {
         let alert = NSAlert()
@@ -182,16 +241,16 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
 /// from launch to quit: the window's own scene is gone while the window is closed.
 private struct OpenWindowOnLink: ViewModifier {
     let window: WindowModel
+    let notch: NotchState
     @Environment(\.openWindow) private var openWindow
-    @State private var handled = 0
 
     func body(content: Content) -> some View {
         content.onChange(of: window.linksReceived, initial: true) { _, count in
-            guard count > handled else { return }
-            handled = count
-            // As Open Suica… does: the window sets the Dock icon up when it appears.
-            openWindow(id: "main")
-            NSApp.activate()
+            LinkDelegate.openWindow = openWindow
+            notch.canOpenWindow = true
+            guard count > LinkDelegate.linksHandled else { return }
+            LinkDelegate.linksHandled = count
+            LinkDelegate.openMainWindow()
         }
     }
 }
@@ -272,10 +331,13 @@ struct SuicaApp: App {
     @State private var lessons: LessonsModel
     @State private var updates: UpdatesModel
     @State private var ideas: IdeasModel
+    @State private var meetings: MeetingsModel
     @State private var plans: PlansModel
     @State private var documents: DocumentsModel
-    @State private var appearance = AppearanceSettings()
-    @State private var navigator = Navigator()
+    @State private var appearance: AppearanceSettings
+    @State private var navigator: Navigator
+    @State private var notch = NotchState()
+    @State private var attention: AttentionModel
     @State private var celebrations = CelebrationCounter()
 
     /// Updates need the agent the bundle names; a bare `swift run` has none, so nothing is offered.
@@ -291,7 +353,9 @@ struct SuicaApp: App {
         let setupClient: any SetupClient
         let lessonsClient: any LessonsClient
         let ideasClient: any IdeasClient
+        let meetingsClient: any MeetingsClient
         let updatesClient: any UpdatesClient
+        let attentionClient: any AttentionClient
         if let config = AgentConfig.fromBundle(.main) {
             let client = CLIAgentClient(config: config, runner: ProcessRunner())
             agent = client
@@ -303,7 +367,9 @@ struct SuicaApp: App {
             setupClient = client
             lessonsClient = client
             ideasClient = client
+            meetingsClient = client
             updatesClient = client
+            attentionClient = client
         } else {
             agent = UnconfiguredClient()
             dashboard = UnconfiguredClient()
@@ -314,7 +380,9 @@ struct SuicaApp: App {
             setupClient = UnconfiguredClient()
             lessonsClient = UnconfiguredClient()
             ideasClient = UnconfiguredClient()
+            meetingsClient = UnconfiguredClient()
             updatesClient = UnconfiguredClient()
+            attentionClient = UnconfiguredClient()
         }
         let model = MenuModel(client: agent)
         _model = State(initialValue: model)
@@ -328,6 +396,19 @@ struct SuicaApp: App {
         _office = State(initialValue: OfficeModel(client: officeClient))
         _lessons = State(initialValue: LessonsModel(client: lessonsClient))
         _ideas = State(initialValue: IdeasModel(client: ideasClient))
+        let meetingsModel = MeetingsModel(client: meetingsClient, recorder: MeetingRecorder())
+        _meetings = State(initialValue: meetingsModel)
+        LinkDelegate.meetings = meetingsModel
+        meetingsModel.onStoppedByItself = {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = Copy.meetingInterruptedTitle
+            alert.informativeText = Copy.meetingInterrupted
+            alert.addButton(withTitle: Copy.ok)
+            alert.runModal()
+        }
+        Task { @MainActor in await meetingsModel.recover() }
         // Documents reads the Plan folders, so both share one PlansModel.
         let plansModel = PlansModel(store: UserDefaults.standard)
         _plans = State(initialValue: plansModel)
@@ -340,11 +421,12 @@ struct SuicaApp: App {
             client: updatesClient, store: UserDefaults.standard, now: Date.init,
             relaunch: { applied in
                 let unsaved = documentsModel.unsavedPaths
-                if unsaved.isEmpty { return relaunchAfterUpdate(applied) }
+                let isRecording = meetingsModel.recording != nil
+                if unsaved.isEmpty, !isRecording { return relaunchAfterUpdate(applied) }
                 NSApp.activate()
                 let alert = NSAlert()
-                alert.messageText = Copy.installNeedsSavedDocuments
-                alert.informativeText = Copy.unsavedQuitMessage(count: unsaved.count)
+                alert.messageText = isRecording ? Copy.installNeedsNoRecording : Copy.installNeedsSavedDocuments
+                if !unsaved.isEmpty { alert.informativeText = Copy.unsavedQuitMessage(count: unsaved.count) }
                 alert.addButton(withTitle: Copy.ok)
                 alert.runModal()
                 return false
@@ -362,26 +444,45 @@ struct SuicaApp: App {
         // Its own task: a slow network must not delay the launch work above.
         if AgentConfig.fromBundle(.main) != nil { Task { @MainActor in await updatesModel.checkIfDue() } }
         Task { @MainActor in await model.runRefreshLoop(every: refreshInterval) }
+        PollSignal.listen { model.pollChanged(running: $0) }
+        // The notch panel is a plain AppKit window, outside the scenes below, so it gets the models here.
+        let appearance = AppearanceSettings()
+        _appearance = State(initialValue: appearance)
+        let navigator = Navigator()
+        _navigator = State(initialValue: navigator)
+        // In a task: the panel needs the app object, which exists once the launch has gone on.
+        let attention = AttentionModel(client: attentionClient)
+        _attention = State(initialValue: attention)
+        Task { @MainActor in await attention.runRefreshLoop(every: attentionInterval) }
+        let notch = NotchState()
+        _notch = State(initialValue: notch)
+        Task { @MainActor in
+            NotchController.shared = NotchController(
+                state: notch, model: model, attention: attention, settings: appearance, navigator: navigator,
+                reviews: reviewsModel, meetings: meetingsModel)
+        }
     }
 
     var body: some Scene {
-        MenuBarExtra {
+        // The notch panel stands in for the icon while it shows. Read here, so the scenes follow it.
+        let iconShown = !notch.hidesMenuBarIcon
+        MenuBarExtra(isInserted: .constant(iconShown)) {
             MenuView(
                 model: model, window: window, reviews: reviews, settings: appearance, navigator: navigator,
-                onboarding: onboarding, updates: updatesOffered, ideas: ideas)
+                onboarding: onboarding, updates: updatesOffered, ideas: ideas, meetings: meetings, attention: attention)
                 .modifier(Celebrations(model: model, reviews: reviews, settings: appearance, counter: celebrations))
                 .appearance(appearance)
         } label: {
             MenuBarIconView(icon: appearance.menuBarIcon, emoji: appearance.menuBarEmoji)
-                .modifier(OpenWindowOnLink(window: window))
-            if let badge = appearance.menuBarBadge.label(for: model.badgeCount) { Text(badge) }
+                .modifier(OpenWindowOnLink(window: window, notch: notch))
+            if let badge = appearance.menuBarBadge.label(for: model.badgeCount + attention.waiting.count) { Text(badge) }
         }
         .menuBarExtraStyle(.window)
 
         Window(Copy.appName, id: "main") {
             MainWindow(
                 window: window, editor: editor, reviews: reviews, fixes: fixes, templates: templates,
-                office: office, lessons: lessons, ideas: ideas, plans: plans, documents: documents, updates: updatesOffered,
+                office: office, lessons: lessons, ideas: ideas, meetings: meetings, plans: plans, documents: documents, updates: updatesOffered,
                 onboarding: onboarding, settings: appearance, navigator: navigator
             )
             .modifier(Celebrations(model: model, reviews: reviews, settings: appearance, counter: celebrations))
@@ -392,6 +493,9 @@ struct SuicaApp: App {
         .commands {
             SidebarCommands()
             NavigationCommands(navigator: navigator, updatesOffered: updatesOffered != nil)
+            CommandGroup(replacing: .appTermination) {
+                Button("\(Copy.quit) \(Copy.appName)") { LinkDelegate.quit() }.keyboardShortcut("q")
+            }
         }
     }
 }

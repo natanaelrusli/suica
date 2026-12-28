@@ -321,6 +321,8 @@ public final class AppearanceSettings {
     public var menuBarBadge: MenuBarBadge { didSet { store(menuBarBadge.rawValue, Key.badge) } }
     /// The Tracked / To review / Needs you figures at the top of the popover.
     public var showsPopoverCounters: Bool { didSet { defaults.set(showsPopoverCounters, forKey: Key.counters) } }
+    /// The panel around the MacBook's notch.
+    public var showsNotch: Bool { didSet { defaults.set(showsNotch, forKey: Key.notch) } }
     public var startPage: StartPage { didSet { store(startPage.rawValue, Key.start) } }
     /// The colour of the `custom` theme, as 0xRRGGBB.
     public var customAccent: Int { didSet { defaults.set(customAccent, forKey: Key.customAccent) } }
@@ -372,6 +374,7 @@ public final class AppearanceSettings {
         static let motion = "appearance.motion"
         static let badge = "appearance.menuBarBadge"
         static let counters = "appearance.popoverCounters"
+        static let notch = "appearance.notch"
         static let start = "appearance.startPage"
         static let customAccent = "appearance.customAccent"
         static let icon = "appearance.menuBarIcon"
@@ -391,7 +394,7 @@ public final class AppearanceSettings {
         static let officeSlowTurn = "appearance.officeSlowTurn"
         static let officeBoss = "appearance.officeBoss"
         static let all = [
-            theme, mode, density, motion, badge, counters, start, customAccent, icon, emoji, backdrop, celebrations,
+            theme, mode, density, motion, badge, counters, notch, start, customAccent, icon, emoji, backdrop, celebrations,
             sound, officeStyle, officeEnvironment, officeTimeOfDay, officeBubbles, officeStreetLife, officeSlowTurn,
             officeBoss, iconStyle, appIcon, glassEnabled, glassOpacity,
         ]
@@ -406,6 +409,7 @@ public final class AppearanceSettings {
         static let motion = MotionLevel.full
         static let badge = MenuBarBadge.count
         static let counters = true
+        static let notch = true
         static let start = StartPage.overview
         static let customAccent = 0xE5484D
         static let icon = MenuBarIcon.penguin
@@ -441,6 +445,7 @@ public final class AppearanceSettings {
         motion = read(Key.motion, Default.motion)
         menuBarBadge = read(Key.badge, Default.badge)
         showsPopoverCounters = defaults.object(forKey: Key.counters) as? Bool ?? Default.counters
+        showsNotch = defaults.object(forKey: Key.notch) as? Bool ?? Default.notch
         startPage = read(Key.start, Default.start)
         customAccent = (defaults.object(forKey: Key.customAccent) as? Int).map { $0 & 0xFFFFFF } ?? Default.customAccent
         menuBarIcon = read(Key.icon, Default.icon)
@@ -472,7 +477,7 @@ public final class AppearanceSettings {
 
     public var isDefault: Bool {
         theme == Default.theme && mode == Default.mode && density == Default.density && motion == Default.motion
-            && menuBarBadge == Default.badge && showsPopoverCounters == Default.counters
+            && menuBarBadge == Default.badge && showsPopoverCounters == Default.counters && showsNotch == Default.notch
             && startPage == Default.start && customAccent == Default.customAccent && menuBarIcon == Default.icon
             && menuBarEmoji == Default.emoji && backdrop == Default.backdrop && iconStyle == Default.iconStyle
             && glassEnabled == Default.glassEnabled && glassOpacity == Default.glassOpacity
@@ -491,6 +496,7 @@ public final class AppearanceSettings {
         motion = Default.motion
         menuBarBadge = Default.badge
         showsPopoverCounters = Default.counters
+        showsNotch = Default.notch
         startPage = Default.start
         customAccent = Default.customAccent
         menuBarIcon = Default.icon

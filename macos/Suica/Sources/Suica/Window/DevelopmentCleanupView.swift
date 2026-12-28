@@ -2,7 +2,7 @@ import AppKit
 import SuicaCore
 import SwiftUI
 
-private enum DevelopmentTab: String, CaseIterable { case ports = "Ports", worktrees = "Worktrees" }
+private enum DevelopmentTab: String, CaseIterable { case ports = "Ports", worktrees = "Worktrees", work = "My Work" }
 
 struct DevelopmentCleanupView: View {
     let window: WindowModel
@@ -74,7 +74,11 @@ struct DevelopmentCleanupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             pageHeader
-            if tab == .ports { portsPage } else { worktreesPage }
+            switch tab {
+            case .ports: portsPage
+            case .worktrees: worktreesPage
+            case .work: WorkTab(window: window, repositories: repositories.filter(isRepository))
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -135,7 +139,7 @@ struct DevelopmentCleanupView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Ports & Worktrees").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                Text("Stop forgotten dev servers and clear out merged checkouts.")
+                Text("Stop forgotten dev servers, clear out merged checkouts and find work you have not pushed.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
@@ -144,7 +148,7 @@ struct DevelopmentCleanupView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 220)
+            .frame(width: 300)
             .accessibilityLabel("Ports and worktrees")
         }
     }

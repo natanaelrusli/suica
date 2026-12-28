@@ -31,7 +31,8 @@ import { execFailure } from "./exec.ts";
 import { DEFAULT_ALERTS } from "./alerts.ts";
 import type { AlertName, AlertTemplates } from "./alerts.ts";
 import { clean, renderAlert } from "./format.ts";
-import { descriptionSha, fetchCurrentUsername } from "./gitlab.ts";
+import { descriptionSha, fetchCurrentUsername, FetchFailure } from "./gitlab.ts";
+import { RETRY_DELAYS_MS, retryTransient } from "./retry.ts";
 import {
   assertReviewCoverage,
   loadReviewInput,
@@ -51,6 +52,8 @@ import {
   describeCodexEvent,
   parseClaudeOutput,
   parseCodexOutput,
+  ModelFailure,
+  RetryableFailure,
   RunFailure,
 } from "./review-runner.ts";
 import type { InvocationMode, ReviewEffort, RunResult } from "./review-runner.ts";
@@ -70,6 +73,17 @@ const CLONE_TIMEOUT_MS = 5 * 60_000;
 const GIT_TIMEOUT_MS = 30_000;
 const MAX_NOTE_CHARS = 100_000;
 const MAX_SKILL_CHARS = 120_000;
+/** Waits before a review that failed starts again, by how often it did; the last one repeats. */
+const RETRY_WAITS_MS = [1, 2, 5, 10, 15].map((minutes) => minutes * MINUTE_MS);
+/**
+ * A review GitLab or the network stopped is given up only after both: a day, since a closed Mac that wakes
+ * for seconds at a time fails many times in one night, and this many tries, since one that slept through
+ * the day has hardly tried.
+ */
+const RETRY_FOR_MS = DAY_MS;
+const RETRY_AT_LEAST = 8;
+/** A model run costs tokens, so a review gets few that come to nothing. */
+export const MAX_LOST_RUNS = 3;
 /** How often a running review checks whether the Owner cancelled it from another process. */
 const CANCEL_CHECK_MS = 2_000;
 
@@ -290,6 +304,10 @@ export interface ReviewDeps {
   readonly signal?: AbortSignal;
   /** How often a run checks whether it was cancelled; CANCEL_CHECK_MS when absent. */
   readonly cancelCheckMs?: number;
+  /** Holds off the Mac's idle sleep during a run; returns how to end that. */
+  readonly keepAwake?: () => () => void;
+  /** Waits before each retry of a transient GitLab or git failure; RETRY_DELAYS_MS when absent. */
+  readonly retryDelaysMs?: readonly number[];
   /** Post with `review.post: auto`; without them a ready review always waits for the Owner. */
   readonly post?: PostRunner;
   readonly postJson?: PostJsonRunner;
@@ -300,6 +318,13 @@ export interface ReviewDeps {
 
 const ALERT_MR_TITLE_MAX = 80;
 const ALERT_REASON_MAX = 120;
+
+/** The MR changed while it was reviewed: the run is lost, and the next one waits for the pushes to settle. */
+class MovedOn extends ModelFailure {
+  constructor() {
+    super("the MR changed during the review");
+  }
+}
 
 class Skip extends Error {
   constructor(message: string) {
@@ -381,7 +406,7 @@ export async function runCli(
   } catch (error) {
     const failure = execFailure(error);
     if (failure.killed === true || failure.code === "ABORT_ERR") {
-      throw new RunFailure(`${cli} was stopped (timeout or shutdown)`);
+      throw new ModelFailure(`${cli} was stopped (timeout or shutdown)`);
     }
     // claude reports its own errors as JSON on stdout even when it exits non-zero.
     const out =
@@ -389,7 +414,7 @@ export async function runCli(
     if (cli === "claude" && typeof out === "string" && out.trim().startsWith("{")) {
       return parseClaudeOutput(out);
     }
-    throw new RunFailure(`${cli} failed with code ${String(failure.code ?? "unknown")}`);
+    throw new ModelFailure(`${cli} failed with code ${String(failure.code ?? "unknown")}`);
   }
   if (cli === "claude") return parseClaudeOutput(stdout);
   const lastMessage =
@@ -475,7 +500,7 @@ export async function cloneSourceBranch(
           "git",
           ["-C", repoDir, "fetch", "--depth=1", "--no-tags", "origin", expectedHeadSha],
           {
-            timeoutMs: GIT_TIMEOUT_MS,
+            timeoutMs: CLONE_TIMEOUT_MS,
             ...(deps.signal === undefined ? {} : { signal: deps.signal }),
           },
         );
@@ -498,8 +523,51 @@ export async function cloneSourceBranch(
     const reason = (failure.stderr ?? "").includes("Permission denied")
       ? "SSH access to GitLab was refused (see madhani-dev-setup)"
       : `code ${String(failure.code ?? "unknown")}`;
-    throw new RunFailure(`checkout of the source branch failed (${reason})`);
+    const message = `checkout of the source branch failed (${reason})`;
+    // A refused SSH key stays refused; anything else (a timeout, a dropped connection) may pass again.
+    throw (failure.stderr ?? "").includes("Permission denied")
+      ? new RunFailure(message)
+      : new RetryableFailure(message);
   }
+}
+
+/** GitLab being unreachable or failing on its side, or a step that marked itself retryable. */
+function isTransient(error: unknown): boolean {
+  if (error instanceof RetryableFailure) return true;
+  return (
+    error instanceof FetchFailure &&
+    (error.kind === "gitlab-unreachable" ||
+      error.httpStatus === 429 ||
+      (error.httpStatus ?? 0) >= 500)
+  );
+}
+
+/**
+ * Puts a review that failed, or whose MR changed under it, back in the queue when another try can help.
+ * False when it cannot, when it had its tries, and when the Owner cancelled it.
+ */
+function tryAgainLater(deps: ReviewDeps, row: AgentReviewRow, error: unknown): boolean {
+  const { store, now } = deps;
+  const lostRun = error instanceof ModelFailure;
+  if (lostRun ? row.lostRuns + 1 >= MAX_LOST_RUNS : !isTransient(error)) return false;
+  if (!lostRun && row.retries >= RETRY_AT_LEAST && now() - row.createdAt >= RETRY_FOR_MS) {
+    return false;
+  }
+  const wait =
+    error instanceof MovedOn
+      ? deps.config.review.rereviewAfterMinutes * MINUTE_MS
+      : (RETRY_WAITS_MS[Math.min(row.retries, RETRY_WAITS_MS.length - 1)] ?? MINUTE_MS);
+  const reason = error instanceof RunFailure ? error.message : "GitLab could not be reached";
+  const detail = `Waiting to try again: ${reason}.`;
+  if (!store.requeueAgentReview(row.id, now(), { at: now() + wait, detail, lostRun })) return false;
+  deps.log.warn("agent review waits to try again", {
+    id: row.id,
+    mr_key: row.mrKey,
+    reason,
+    retries: row.retries + 1,
+    wait_ms: wait,
+  });
+  return true;
 }
 
 /**
@@ -544,7 +612,7 @@ async function prepareRereview(
 
 /**
  * Runs one queued review to ready, skipped, failed or cancelled, or back to queued when the agent
- * shuts down during it. Never throws. The Owner cancels a running
+ * shuts down during it or another try can help (`tryAgainLater`). The Owner cancels a running
  * review from another process (`suica review cancel`) by moving its row on: the run notices within
  * `cancelCheckMs`, stops the clone or the CLI, and leaves the row as cancelled.
  */
@@ -555,7 +623,7 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
       row.id,
       ["queued"],
       "running",
-      { startedAt: baseDeps.now() },
+      { startedAt: baseDeps.now(), detail: "" },
       baseDeps.now(),
     )
   ) {
@@ -563,9 +631,14 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
   }
   const cancel = new AbortController();
   const watch = setInterval(() => {
-    if (store.getAgentReview(row.id)?.status !== "running") cancel.abort();
+    try {
+      if (store.getAgentReview(row.id)?.status !== "running") cancel.abort();
+    } catch {
+      // A busy database: the next check reads it.
+    }
   }, baseDeps.cancelCheckMs ?? CANCEL_CHECK_MS);
   watch.unref();
+  const letSleep = baseDeps.keepAwake?.();
   const deps: ReviewDeps = {
     ...baseDeps,
     signal:
@@ -613,13 +686,27 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
           }),
         run,
       );
-    const { detail, reviewInput } = await stage("input", async () => {
-      const detail = await fetchMrDetail(deps.graphql, deps.rest, row.mrKey);
-      if (detail.draft) throw new Skip("the MR is a draft");
-      const reviewInput = await loadReviewInput(deps.rest, detail);
-      assertReviewCoverage(reviewInput);
-      return { detail, reviewInput };
-    });
+    // Everything the run needs from GitLab is read-only, so a transient failure just reads it again.
+    const retry = <T>(run: () => Promise<T>): Promise<T> =>
+      retryTransient(run, isTransient, {
+        delaysMs: deps.retryDelaysMs,
+        signal: deps.signal,
+        onRetry: (error, attempt) =>
+          log.warn("agent review step retried", {
+            id: row.id,
+            attempt,
+            reason: error instanceof Error ? error.name : "unknown",
+          }),
+      });
+    const { detail, reviewInput } = await stage("input", () =>
+      retry(async () => {
+        const detail = await fetchMrDetail(deps.graphql, deps.rest, row.mrKey);
+        if (detail.draft) throw new Skip("the MR is a draft");
+        const reviewInput = await loadReviewInput(deps.rest, detail);
+        assertReviewCoverage(reviewInput);
+        return { detail, reviewInput };
+      }),
+    );
     mrTitle = detail.title;
     store.transitionAgentReview(row.id, ["running"], "running", { mrTitle }, deps.now());
     const reviewDetail = reviewInput.detail;
@@ -639,8 +726,13 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
     const dir = mkdtempSync(join(tmpdir(), "suica-review-"));
     workDir = dir;
     store.appendAgentReviewActivity(row.id, deps.now(), "Cloning the source branch");
+    const repoDir = join(dir, "repo");
     const headSha = await stage("checkout", () =>
-      cloneSourceBranch(deps, reviewDetail, join(dir, "repo"), undefined, reviewInput.headSha),
+      retry(() => {
+        // A failed attempt may leave a half-cloned folder, which git refuses to clone into.
+        rmSync(repoDir, { recursive: true, force: true });
+        return cloneSourceBranch(deps, reviewDetail, repoDir, undefined, reviewInput.headSha);
+      }),
     );
     if (headSha !== reviewInput.headSha)
       throw new RunFailure("checked out commit does not match reviewed diff version");
@@ -745,6 +837,7 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
       const outcome = await stage("posting", () =>
         postAgentReview({ ...deps, post, postJson }, row.id),
       );
+      if (outcome === "nothing" && tryAgainLater(deps, row, new MovedOn())) return;
       log.info("agent review posted automatically", { id: row.id, mr_key: row.mrKey, outcome });
       const approved = store.getAgentReview(row.id)?.approved === true;
       await notifyQuietly(
@@ -765,6 +858,7 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
       log.info("agent review queued again after shutdown", { id: row.id, mr_key: row.mrKey });
       return;
     }
+    if (tryAgainLater(deps, row, error)) return;
     const skipped = error instanceof Skip;
     const reason =
       error instanceof Skip || error instanceof RunFailure
@@ -800,6 +894,7 @@ export async function runAgentReview(baseDeps: ReviewDeps, row: AgentReviewRow):
     );
   } finally {
     clearInterval(watch);
+    letSleep?.();
     if (workDir !== undefined) {
       const cleanupStarted = deps.now();
       try {
@@ -854,8 +949,7 @@ async function judgeApproval(
   // A folder of its own: codex's last message file must not be the review's.
   const judgeDir = join(workDir, "judge");
   mkdirSync(judgeDir);
-  let verdict: ApprovalVerdict;
-  try {
+  const judge = async (): Promise<ApprovalVerdict> => {
     const result = await runCli(
       deps,
       cli,
@@ -873,7 +967,15 @@ async function judgeApproval(
     if (result.tokens !== null) {
       store.recordTokenUsage({ at: deps.now(), purpose: "approve", ...result.tokens });
     }
-    verdict = parseVerdict(result.body) ?? NO_VERDICT;
+    return parseVerdict(result.body) ?? NO_VERDICT;
+  };
+  let verdict: ApprovalVerdict;
+  try {
+    // The review itself is done and paid for: one more try before it goes out unapproved.
+    verdict = await retryTransient(judge, (error) => error instanceof RunFailure, {
+      delaysMs: (deps.retryDelaysMs ?? RETRY_DELAYS_MS).slice(0, 1),
+      signal: deps.signal,
+    });
   } catch (error) {
     if (deps.signal?.aborted === true) throw error;
     verdict = {
@@ -907,7 +1009,7 @@ export async function runToolless(
       model: deps.config.review.model,
       effort: "low",
       timeoutMinutes,
-      mode: "judge",
+      mode: purpose === "meeting" ? "minutes" : "judge",
     });
     if (result.tokens !== null) {
       deps.store.recordTokenUsage({ at: deps.now(), purpose, ...result.tokens });
@@ -944,7 +1046,8 @@ export async function runJudge(
  * a review is already open, the head counts as queued only if that review is still queued, since
  * it checks out the head when it starts; a running one has its checkout, so the head stays due and
  * is re-reviewed after the run unless the run covered it. A failed, skipped or discarded review is
- * not retried on its own; the Owner can press Review again.
+ * not retried on its own (what may pass by itself never got that far, see `tryAgainLater`); the
+ * Owner can press Review again.
  */
 export function queueAutomaticReviews(
   deps: Pick<ReviewDeps, "store" | "log" | "now"> & { readonly config: Pick<Config, "review"> },
@@ -1060,14 +1163,19 @@ export function createReviewWorker(deps: ReviewDeps): ReviewWorker {
       deps.signal?.aborted !== true &&
       !deps.store.isPaused()
     ) {
-      const row = deps.store.nextQueuedAgentReview();
+      const row = deps.store.nextQueuedAgentReview(deps.now());
       if (row === undefined) return;
       // runAgentReview marks the row running before its first await, so the next
       // nextQueuedAgentReview returns another row.
-      const run: Promise<void> = runAgentReview(deps, row).finally(() => {
-        running.delete(run);
-        tick();
-      });
+      const run: Promise<void> = runAgentReview(deps, row)
+        .catch((error: unknown) => {
+          // Only the database can fail here; one review must not take the agent down with it.
+          deps.log.error("agent review crashed", { id: row.id, reason: errorName(error) });
+        })
+        .finally(() => {
+          running.delete(run);
+          tick();
+        });
       running.add(run);
     }
   };
@@ -1084,7 +1192,11 @@ export function createReviewWorker(deps: ReviewDeps): ReviewWorker {
  * Ticks the worker every `everyMs` until `signal` aborts, so a review the Owner queues from the
  * app starts within seconds instead of after the next poll.
  */
-export function tickEvery(worker: ReviewWorker, everyMs: number, signal: AbortSignal): void {
+export function tickEvery(
+  worker: Pick<ReviewWorker, "tick">,
+  everyMs: number,
+  signal: AbortSignal,
+): void {
   if (signal.aborted) return;
   const timer = setInterval(() => {
     worker.tick();
@@ -1147,7 +1259,7 @@ function inlineDetail(posted: number, total: number): string {
  * failed post goes back to ready with a note to check GitLab before trying again.
  */
 export async function postAgentReview(
-  deps: Pick<ReviewDeps, "store" | "now" | "log" | "rest" | "graphql"> & {
+  deps: Pick<ReviewDeps, "store" | "now" | "log" | "rest" | "graphql" | "retryDelaysMs"> & {
     readonly config: Pick<Config, "review">;
     readonly post: PostRunner;
     readonly postJson: PostJsonRunner;
@@ -1163,7 +1275,11 @@ export async function postAgentReview(
   const mrPath = `projects/${encodeURIComponent(parts.projectPath)}/merge_requests/${parts.iid}`;
   let current: MrDetailJson;
   try {
-    current = await fetchMrDetail(deps.graphql, deps.rest, row.mrKey);
+    current = await retryTransient(
+      () => fetchMrDetail(deps.graphql, deps.rest, row.mrKey),
+      isTransient,
+      { delaysMs: deps.retryDelaysMs },
+    );
   } catch (error) {
     const detail = `Could not verify the MR is still the reviewed version (${errorName(error)}). Review the MR again before posting.`;
     if (row.status === "ready")
@@ -1185,7 +1301,9 @@ export async function postAgentReview(
   }
   let ownerUsername: string;
   try {
-    ownerUsername = await fetchCurrentUsername(deps.rest);
+    ownerUsername = await retryTransient(() => fetchCurrentUsername(deps.rest), isTransient, {
+      delaysMs: deps.retryDelaysMs,
+    });
   } catch (error) {
     const detail = `Could not verify the authenticated GitLab user (${errorName(error)}). Review was not posted.`;
     if (row.status === "ready")

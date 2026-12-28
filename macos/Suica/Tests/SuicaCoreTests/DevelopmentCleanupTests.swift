@@ -17,6 +17,19 @@ private func cleanupContract(_ name: String) throws -> Data {
     #expect(scan.listeners.first?.command?.hasSuffix("vite") == true)
 }
 
+@Test func decodesTheWorkContractsAndSaysWhatIsLeftToDo() throws {
+    let work = try decodeDocument(WorkDocument.self, from: cleanupContract("work"))
+    #expect(work.scanned == 12 && work.failed == ["/Users/me/dev/moved-away"])
+    #expect(work.checkouts.map(\.name) == ["api", "notes", "web"])
+    #expect(work.checkouts.map(\.summary) == [
+        "3 files not committed · 2 commits not pushed",
+        "1 file not committed",
+        "6 commits not pushed · remote branch deleted, probably merged",
+    ])
+    let standup = try decodeDocument(StandupDocument.self, from: cleanupContract("standup"))
+    #expect(standup.text.hasPrefix("**Done**"))
+}
+
 @Test func decodesWorktreeContractAndEligibility() throws {
     let scan = try decodeDocument(WorktreeScanDocument.self, from: cleanupContract("worktrees"))
     #expect(scan.defaultTarget == "origin/main")

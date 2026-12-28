@@ -474,6 +474,8 @@ public protocol DashboardClient: Sendable {
     func listWorktrees(repo: String, target: String?) async throws(AgentError) -> WorktreeScanDocument
     func fetchWorktreeTarget(repo: String, target: String) async throws(AgentError) -> WorktreeFetchDocument
     func removeWorktree(repo: String, entry: WorktreeEntryDocument, refreshedAt: String?) async throws(AgentError) -> WorktreeRemovalDocument
+    func unfinishedWork(repos: [String]) async throws(AgentError) -> WorkDocument
+    func standup(repos: [String]) async throws(AgentError) -> StandupDocument
 }
 
 public extension DashboardClient {
@@ -483,6 +485,8 @@ public extension DashboardClient {
     func listWorktrees(repo: String, target: String?) async throws(AgentError) -> WorktreeScanDocument { throw AgentError.launchFailed }
     func fetchWorktreeTarget(repo: String, target: String) async throws(AgentError) -> WorktreeFetchDocument { throw AgentError.launchFailed }
     func removeWorktree(repo: String, entry: WorktreeEntryDocument, refreshedAt: String?) async throws(AgentError) -> WorktreeRemovalDocument { throw AgentError.launchFailed }
+    func unfinishedWork(repos: [String]) async throws(AgentError) -> WorkDocument { throw AgentError.launchFailed }
+    func standup(repos: [String]) async throws(AgentError) -> StandupDocument { throw AgentError.launchFailed }
 }
 
 public struct PortListenerDocument: Codable, Equatable, Identifiable, Sendable {

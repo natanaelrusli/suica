@@ -45,6 +45,10 @@ public final class WindowModel {
         self.menu = menu
     }
 
+    public func unfinishedWork(repos: [String]) async throws(AgentError) -> WorkDocument {
+        try await client.unfinishedWork(repos: repos)
+    }
+    public func standup(repos: [String]) async throws(AgentError) -> StandupDocument { try await client.standup(repos: repos) }
     public func listDevelopmentPorts() async throws(AgentError) -> PortScanDocument { try await client.listPorts() }
     public func stopDevelopmentPort(_ listener: PortListenerDocument, force: Bool = false) async throws(AgentError) -> PortStopDocument {
         try await client.stopPort(listener, force: force)

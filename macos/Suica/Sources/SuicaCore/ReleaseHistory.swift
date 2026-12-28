@@ -13,6 +13,20 @@ public struct ReleaseNote: Identifiable, Sendable {
 
     public static let recent: [ReleaseNote] = [
         ReleaseNote(
+            version: "0.1.20", date: "10 Dec 2026", title: "More reliable, faster reviews",
+            changes: [
+                "Agent Reviews retry a failed GitLab read or clone twice, with a short wait, instead of failing on the first network blip.",
+                "The approval judge starts about 30% faster: it no longer loads your Claude plugins and hooks.",
+                "Learning from reviews keeps the valid lessons of a partly bad answer instead of discarding the whole batch.",
+            ]),
+        ReleaseNote(
+            version: "0.1.19", date: "10 Dec 2026", title: "Quit processes from the System page",
+            changes: [
+                "The System page shows each top process's owner and start time, and how many processes there are in all and how many are yours.",
+                "Quit a process from the System page: SIGTERM after a confirmation, then Force quit (SIGKILL) if it is still running a second later.",
+                "The page never signals the kernel, launchd, your login session, other users' processes, or Suica and its agent.",
+            ]),
+        ReleaseNote(
             version: "0.1.18", date: "26 Nov 2026", title: "Development cleanup",
             changes: [
                 "New Development cleanup page lists listening ports and git worktrees across your repositories.",

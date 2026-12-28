@@ -186,6 +186,8 @@ struct AppearanceView: View {
                 }
                 Text(Copy.menuBarBadgeHint).font(.caption).foregroundStyle(.secondary)
                 Toggle(Copy.popoverCounters, isOn: $settings.showsPopoverCounters)
+                Toggle(Copy.notchToggle, isOn: $settings.showsNotch)
+                Text(Copy.notchHint).font(.caption).foregroundStyle(.secondary)
             } header: {
                 heading(Copy.menuBarHeading, "menubar.rectangle")
             }

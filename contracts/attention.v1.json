@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "generatedAt": 1792550000000,
+  "t3Readable": true,
+  "waiting": [
+    {
+      "id": "t-ask",
+      "source": "t3",
+      "title": "Seed the test site",
+      "kind": "question",
+      "detail": "May I add 120 employees?",
+      "since": 1792549400000
+    },
+    {
+      "id": "t-run",
+      "source": "t3",
+      "title": "Notch panel",
+      "kind": "approval",
+      "detail": "git reset --hard main",
+      "since": 1792549940000
+    },
+    {
+      "id": "c-own",
+      "source": "claude",
+      "title": "kinsen",
+      "kind": "approval",
+      "detail": "",
+      "since": 1792549990000
+    }
+  ],
+  "finished": [
+    { "id": "t-bad", "title": "Broken one", "failed": true, "at": 1792549950000 },
+    { "id": "t-done", "title": "Fix the pipeline", "failed": false, "at": 1792549700000 }
+  ],
+  "limits": [
+    { "window": "five_hour", "percent": 29, "resetsAt": 1792560000000 },
+    { "window": "seven_day", "percent": 85, "resetsAt": 1792900000000 }
+  ],
+  "limitsAt": 1792549900000
+}

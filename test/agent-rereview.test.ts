@@ -28,6 +28,9 @@ function base(status: AgentReviewStatus, headSha: string | null, mrKey = "g/p!1"
     body: null,
     detail: "",
     activity: [],
+    retries: 0,
+    lostRuns: 0,
+    retryAt: null,
     createdAt: NOW - 60 * MINUTE,
     updatedAt: NOW - 60 * MINUTE,
   };

@@ -11,7 +11,7 @@ import { createFixStore } from "./fix-store.ts";
 import type { FixStore } from "./fix-store.ts";
 import { createLessonStore } from "./lesson-store.ts";
 import type { LessonStore } from "./lesson-store.ts";
-import { integer, nullableText, parseActivity, text } from "./sql-row.ts";
+import { integer, nullableInteger, nullableText, parseActivity, text } from "./sql-row.ts";
 import type { ActivityLine, Row } from "./sql-row.ts";
 import { myReviewState, reviewerKey } from "./events.ts";
 import type { PreviousState } from "./events.ts";
@@ -76,7 +76,7 @@ const HISTORY_KINDS: readonly string[] = [
 ];
 
 /** What a language model run was for. Stored as text, so a later purpose needs no migration. */
-export type TokenPurpose = "review" | "approve" | "fix" | "reply" | "lessons" | "other";
+export type TokenPurpose = "review" | "approve" | "fix" | "reply" | "lessons" | "meeting" | "other";
 
 /** One language model run, as the model reported it. */
 export interface TokenUsageEntry {
@@ -142,8 +142,22 @@ export interface AgentReviewRow {
   readonly detail: string;
   /** What the run did, newest last: the last `ACTIVITY_LINES` lines, written while it runs. */
   readonly activity: readonly ActivityLine[];
+  /** How often it went back to the queue after a failure. */
+  readonly retries: number;
+  /** How many model runs came to nothing, and so count against the few it gets. */
+  readonly lostRuns: number;
+  /** When a queued review tries again after a failure; null when it can start now. */
+  readonly retryAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+/** When and why a review that failed starts again. */
+export interface ReviewRetry {
+  readonly at: number;
+  readonly detail: string;
+  /** True when a model run came to nothing. */
+  readonly lostRun: boolean;
 }
 
 export interface AgentReviewFields {
@@ -223,6 +237,9 @@ export interface Store {
   loadTokenUsage(since: number): StoredTokenUsage[];
   isPaused(): boolean;
   setPaused(paused: boolean): void;
+  /** The merge status each of the Owner's open MRs had at the last poll, by MR key. */
+  mergeMarks(): Map<string, string>;
+  saveMergeMarks(marks: ReadonlyMap<string, string>): void;
   loadTeams(): TeamsState;
   /**
    * Forgets the review rounds and the Teams baseline. Used while Teams is switched off: the ledger
@@ -265,12 +282,18 @@ export interface Store {
   /** The review running now, if any, and the queue in the order it runs. */
   /** Every running review, oldest first, and the queue in run order. */
   agentReviewActivity(): { running: AgentReviewRow[]; queued: AgentReviewRow[] };
+  /** The newest finished review (ready or posted) of each MR, newest first. */
+  recentAgentReviews(limit: number): AgentReviewRow[];
   countAgentReviews(trigger: AgentReviewTrigger, since: number): number;
-  /** Puts a running review back in the queue, as if it never started. */
-  requeueAgentReview(id: number, now: number): boolean;
+  /**
+   * Puts a running review back in the queue, as if it never started; with `retry`, a running or
+   * ready one, to start again at `retry.at`.
+   */
+  requeueAgentReview(id: number, now: number, retry?: ReviewRetry): boolean;
   /** Adds a line to a running review's activity; does nothing once it stopped running. */
   appendAgentReviewActivity(id: number, at: number, text: string): void;
-  nextQueuedAgentReview(): AgentReviewRow | undefined;
+  /** The oldest queued review whose turn it is; one that waits for a retry holds nobody up. */
+  nextQueuedAgentReview(now: number): AgentReviewRow | undefined;
   getAgentReview(id: number): AgentReviewRow | undefined;
   /** Every review after `id`, of any status, oldest first. */
   agentReviewsAfter(id: number): AgentReviewRow[];
@@ -316,8 +339,11 @@ export interface Store {
   ): boolean;
   renewReviewPosting(lease: PostingLease, now: number): boolean;
   finishReviewPosting(lease: PostingLease, now: number, detail?: string): boolean;
-  /** Runs cut off by a stop or crash; returns how many were marked failed. */
-  failInterruptedAgentReviews(now: number): number;
+  /**
+   * Runs cut off by a crash go back to the queue, or to failed once they lost `maxLostRuns` runs
+   * (such a review may be what stops the agent); returns how many there were.
+   */
+  recoverInterruptedAgentReviews(now: number, maxLostRuns: number): number;
   /**
    * Posts still `posting` 15 minutes after they started were cut off (a killed `suica review post`,
    * a crash, a reboot): back to ready with a note to check GitLab first. Returns how many.
@@ -330,7 +356,12 @@ export interface Store {
   close(): void;
 }
 
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 23;
+const SCHEMA_V23_COLUMNS: readonly (readonly [string, string])[] = [
+  ["retries", "INTEGER NOT NULL DEFAULT 0"],
+  ["lost_runs", "INTEGER NOT NULL DEFAULT 0"],
+  ["retry_at", "INTEGER"],
+];
 const SCHEMA_V22 = `
 CREATE TABLE IF NOT EXISTS review_posting (review_id INTEGER PRIMARY KEY REFERENCES agent_review(id) ON DELETE CASCADE, token TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS review_post_part (review_id INTEGER NOT NULL REFERENCES agent_review(id) ON DELETE CASCADE, part_key TEXT NOT NULL, kind TEXT NOT NULL, endpoint TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, remote_id TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(review_id, part_key));
@@ -609,6 +640,7 @@ CREATE TABLE IF NOT EXISTS seen_note (note_id TEXT PRIMARY KEY);
 `;
 const META_BASELINE = "baseline_done";
 const META_PAUSED = "paused";
+const META_MERGE_MARKS = "merge_marks";
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
 const BUSY_TIMEOUT_MS = 5000;
@@ -714,6 +746,9 @@ function toAgentReview(row: Row): AgentReviewRow {
     body: nullableText(row, "body"),
     detail: text(row, "detail"),
     activity: parseActivity(row["activity"]),
+    retries: integer(row, "retries"),
+    lostRuns: integer(row, "lost_runs"),
+    retryAt: status === "queued" ? nullableInteger(row, "retry_at") : null,
     createdAt: integer(row, "created_at"),
     updatedAt: integer(row, "updated_at"),
   };
@@ -799,6 +834,13 @@ function initSchema(db: DatabaseSync): void {
   if (version < 20) db.exec(SCHEMA_V20);
   if (version < 21) db.exec(SCHEMA_V21);
   if (version < 22) db.exec(SCHEMA_V22);
+  if (version < 23) {
+    for (const [column, type] of SCHEMA_V23_COLUMNS) {
+      if (!hasColumn(db, "agent_review", column)) {
+        db.exec(`ALTER TABLE agent_review ADD COLUMN ${column} ${type}`);
+      }
+    }
+  }
   if (version !== SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -1060,6 +1102,15 @@ export function openStore(path: string): Store {
             "UPDATE agent_review SET skill = ?, model_choice = ?, updated_at = ? WHERE id = ?",
           ).run(choice.skill ?? null, choice.model ?? null, now, id);
         }
+        // The Owner asks for it now: no more waiting for the retry.
+        if (trigger === "manual" && open?.["status"] === "queued") {
+          const waiting = db
+            .prepare(
+              "UPDATE agent_review SET retry_at = NULL, detail = '' WHERE id = ? AND retry_at IS NOT NULL",
+            )
+            .run(integer(open, "id"));
+          if (waiting.changes > 0) id = integer(open, "id");
+        }
         db.prepare(
           `DELETE FROM agent_review WHERE updated_at < ? AND status IN (${marks(DONE_REVIEW_STATUSES)})`,
         ).run(now - AGENT_REVIEW_RETENTION_MS, ...DONE_REVIEW_STATUSES);
@@ -1089,11 +1140,33 @@ export function openStore(path: string): Store {
       };
     },
 
-    requeueAgentReview(id, now) {
+    recentAgentReviews(limit) {
+      return db
+        .prepare(
+          `SELECT * FROM agent_review WHERE id IN
+             (SELECT MAX(id) FROM agent_review WHERE status IN ('ready', 'posted') GROUP BY mr_key)
+           ORDER BY updated_at DESC, id DESC LIMIT ?`,
+        )
+        .all(limit)
+        .map(toAgentReview);
+    },
+
+    requeueAgentReview(id, now, retry) {
+      if (retry !== undefined) {
+        return (
+          db
+            .prepare(
+              `UPDATE agent_review SET status = 'queued', started_at = NULL, activity = '[]', updated_at = ?,
+                 retry_at = ?, detail = ?, retries = retries + 1, lost_runs = lost_runs + ?
+               WHERE id = ? AND status IN ('running', 'ready')`,
+            )
+            .run(now, retry.at, retry.detail, retry.lostRun ? 1 : 0, id).changes > 0
+        );
+      }
       return (
         db
           .prepare(
-            "UPDATE agent_review SET status = 'queued', started_at = NULL, activity = '[]', updated_at = ? WHERE id = ? AND status = 'running'",
+            "UPDATE agent_review SET status = 'queued', started_at = NULL, retry_at = NULL, activity = '[]', updated_at = ? WHERE id = ? AND status = 'running'",
           )
           .run(now, id).changes > 0
       );
@@ -1120,10 +1193,12 @@ export function openStore(path: string): Store {
       return row === undefined ? 0 : integer(row, "n");
     },
 
-    nextQueuedAgentReview() {
+    nextQueuedAgentReview(now) {
       const row = db
-        .prepare("SELECT * FROM agent_review WHERE status = 'queued' ORDER BY id LIMIT 1")
-        .get();
+        .prepare(
+          "SELECT * FROM agent_review WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= ?) ORDER BY id LIMIT 1",
+        )
+        .get(now);
       return row === undefined ? undefined : toAgentReview(row);
     },
 
@@ -1390,12 +1465,14 @@ export function openStore(path: string): Store {
       }
     },
 
-    failInterruptedAgentReviews(now) {
+    recoverInterruptedAgentReviews(now, maxLostRuns) {
       const result = db
         .prepare(
-          "UPDATE agent_review SET status = 'failed', detail = 'interrupted: the agent stopped during the run', updated_at = ? WHERE status = 'running'",
+          `UPDATE agent_review SET status = CASE WHEN lost_runs + 1 >= ? THEN 'failed' ELSE 'queued' END,
+             detail = 'interrupted: the agent stopped during the run', lost_runs = lost_runs + 1,
+             started_at = NULL, retry_at = NULL, activity = '[]', updated_at = ? WHERE status = 'running'`,
         )
-        .run(now);
+        .run(maxLostRuns, now);
       return Number(result.changes);
     },
 
@@ -1727,6 +1804,11 @@ export function openStore(path: string): Store {
     isPaused: () => metaValue(META_PAUSED) === "1",
     setPaused: (paused) => {
       setMeta(META_PAUSED, paused ? "1" : "0");
+    },
+    mergeMarks: () =>
+      new Map(JSON.parse(metaValue(META_MERGE_MARKS) ?? "[]") as [string, string][]),
+    saveMergeMarks: (marks) => {
+      setMeta(META_MERGE_MARKS, JSON.stringify([...marks]));
     },
     compact: () => {
       db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");

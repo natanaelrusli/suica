@@ -1,5 +1,5 @@
 import { defaultConfigPath } from "./config.ts";
-import { tickEvery } from "./agent-review.ts";
+import { MAX_LOST_RUNS, tickEvery } from "./agent-review.ts";
 import { abortableSleep, runDaemon } from "./daemon.ts";
 import { readIdleSeconds } from "./idle.ts";
 import { recoverStaleConfirms } from "./fix-confirm.ts";
@@ -33,18 +33,19 @@ async function main(): Promise<void> {
     review_concurrency: config.review.concurrency,
     fix_auto: config.fix.auto,
   });
-  const interrupted = runtime.store.failInterruptedAgentReviews(Date.now());
+  const interrupted = runtime.store.recoverInterruptedAgentReviews(Date.now(), MAX_LOST_RUNS);
   if (interrupted > 0) runtime.log.warn("agent reviews interrupted", { count: interrupted });
   const recovered = runtime.store.recoverStalePostings(Date.now());
   if (recovered > 0) runtime.log.warn("agent review posts interrupted", { count: recovered });
   // This process is the only one that runs fixes: a fix still marked running was cut off.
-  for (const fix of runtime.store.fixes.interruptedRunning()) {
+  for (const fix of runtime.store.fixes.running()) {
     runtime.store.fixes.requeue(fix.id, Date.now());
   }
   const stale = recoverStaleConfirms(runtime.store, Date.now());
   if (stale > 0) runtime.log.warn("agent fix confirms interrupted", { count: stale });
   const cleaned = cleanFixDirs(runtime.store, runtime.statePath);
   if (cleaned > 0) runtime.log.info("agent fix checkouts removed", { count: cleaned });
+  tickEvery(runtime.meetings, REVIEW_TICK_MS, controller.signal);
   tickEvery(runtime.reviews, REVIEW_TICK_MS, controller.signal);
   tickEvery(runtime.fixes, REVIEW_TICK_MS, controller.signal);
   try {
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
     await runtime.reviews.idle();
     await runtime.fixes.idle();
     await runtime.lessons.idle();
+    await runtime.meetings.idle();
     runtime.store.close();
   }
   runtime.log.info("daemon stopped", {

@@ -28,6 +28,87 @@ public enum Copy {
     public static let skillPreviewUnavailable = "The preview supports UTF-8 skill files up to 1 MB."
     public static let skillEditorUnavailable = "Could not open SKILL.md in the default editor."
 
+    public static let meetings = "Meetings"
+    public static let meetingFailed = "The meeting could not be changed."
+    public static let meetingNotStarted = "The recording could not start. Check the microphone in System Settings → Sound."
+    public static let meetingInterrupted =
+        "The recording stopped by itself: the microphone went away or the disk is full. What was recorded is kept."
+    public static let recordMeeting = "Record meeting…"
+    public static let stopRecording = "Stop recording"
+    public static let startRecording = "Start recording"
+    public static let recordingMeeting = "Recording a meeting"
+    public static let notchSilent = "No sound"
+    public static let notchSilentHint = "Check the mic"
+    public static let meetingSilent =
+        "The microphone hears nothing. Check that it is not muted and that the right one is chosen in System Settings → Sound."
+    public static let meetingInterruptedTitle = "The meeting is no longer being recorded"
+    public static let quitWhileRecording = "Quit and stop recording the meeting?"
+    public static let quitWhileRecordingDetail = "What was recorded so far is kept and is transcribed when Suica starts again."
+    public static let keepRecording = "Keep recording"
+    public static let stopAndQuit = "Stop and quit"
+    public static let installNeedsNoRecording = "Stop the recording before installing the update"
+    public static let newMeeting = "Record a meeting"
+    public static let meetingTitleField = "Title"
+    public static let meetingParticipants = "Participants"
+    public static let meetingParticipantsHint = "Optional, helps to spell names"
+    public static let meetingLanguage = "Language"
+    public static let meetingConsent = "Tell everyone that you are recording. Keep the lid open: a closed Mac stops recording."
+    public static func defaultMeetingTitle(_ date: Date) -> String {
+        "Meeting \(date.formatted(.dateTime.day().month(.abbreviated).hour().minute()))"
+    }
+    public static let noMeetings = "No meetings yet"
+    public static let selectMeeting = "Select a meeting"
+    public static let meetingsPrivacy =
+        "The audio stays on this Mac. The transcript goes to your coding agent, which writes the minutes."
+    public static let meetingMinutes = "Minutes"
+    public static let meetingTranscript = "Transcript"
+    public static let writeMinutesAgain = "Write minutes again"
+    public static let deleteMeeting = "Delete meeting…"
+    public static func deleteMeetingTitle(_ title: String) -> String {
+        "Delete “\(DisplayText.clean(title, max: 80))”?"
+    }
+    public static let deleteForGood = "Delete"
+    public static let deleteMeetingMessage = "The recording, the transcript and the minutes are deleted. This cannot be undone."
+    public static let meetingRecordingHint = "Recording. The minutes are written after you stop."
+    public static let meetingLeftOver = "This recording was not finished."
+    public static let useRecording = "Use what was recorded"
+    public static func meetingState(_ state: Meeting.State, isLive: Bool) -> String {
+        switch state {
+        case .recording: isLive ? "Recording" : "Not finished"
+        case .queued: "Waiting"
+        case .transcribing: "Transcribing"
+        case .summarizing: "Writing minutes"
+        case .ready: "Ready"
+        case .failed: "Failed"
+        case .unknown: "Unknown"
+        }
+    }
+    public static func meetingProgress(_ state: Meeting.State) -> String {
+        switch state {
+        case .transcribing: "Transcribing on this Mac…"
+        case .summarizing: "Your coding agent is writing the minutes…"
+        default: "Waiting for Suica's background agent…"
+        }
+    }
+    public static func meetingFacts(_ meeting: Meeting) -> String {
+        let date = meeting.date.formatted(date: .abbreviated, time: .shortened)
+        let length = meeting.durationSeconds.map { "\(max(1, Int((Double($0) / 60).rounded()))) min" }
+        let people = meeting.participants.isEmpty ? nil : DisplayText.clean(meeting.participants, max: 200)
+        return [date, length, people].compactMap { $0 }.joined(separator: " · ")
+    }
+    public static let microphoneRefused = "Suica may not use the microphone. Allow it in System Settings, then record again."
+    public static let openMicrophoneSettings = "Open Settings"
+    public static let speechSetupTitle = "Set up speech recognition"
+    public static let speechSetupDetail =
+        "Transcripts are made on this Mac with whisper.cpp. You can record before this is done and try again later."
+    public static let downloadingSpeechModel = "Downloading the speech model…"
+    public static func downloadSpeechModel(_ bytes: Int) -> String {
+        "Download the speech model (\(bytes / 1_000_000) MB)"
+    }
+    public static let copy = "Copy"
+    public static let copied = "Copied"
+    public static let checkAgain = "Check again"
+
     public static let appName = "Suica"
     public static let running = "Polling"
     public static let paused = "Paused"
@@ -143,6 +224,8 @@ public enum Copy {
         case "alert.fix-pushed": "Agent Fix pushed, replies missing"
         case "alert.pipeline-failed": "Pipeline failed"
         case "alert.pipeline-fix-ready": "Pipeline Fix ready"
+        case "alert.merge-ready": "Ready to merge"
+        case "alert.merge-blocked": "Merge blocked"
         default: name
         }
     }
@@ -177,6 +260,8 @@ public enum Copy {
         case "alert.pipeline-failed": "To you, when the head pipeline of one of your MRs fails."
         case "alert.pipeline-fix-ready":
             "To you, when a fix of a failed pipeline (and no threads) waits for you to confirm and push."
+        case "alert.merge-ready": "To you, when one of your MRs becomes ready to merge."
+        case "alert.merge-blocked": "To you, when a conflict or a needed rebase blocks one of your MRs."
         default: ""
         }
     }
@@ -218,6 +303,7 @@ public enum Copy {
         case "review.reason": "Why the run failed or was skipped"
         case "fix.threads": "How many threads the fix answers"
         case "fix.reason": "Why the fix failed"
+        case "merge.reason": "What blocks the merge"
         default: name
         }
     }
@@ -448,8 +534,12 @@ public enum Copy {
     public static let cancel = "Cancel"
     public static let noAgentReview =
         "The agent has not reviewed this MR. It reviews with the skill set in review.skill, read-only, on a temporary checkout, and nothing is posted until you approve it."
-    public static func agentReviewStatus(_ status: String) -> String {
-        switch status {
+    public static let tryNow = "Try now"
+    public static func triesAgain(_ time: String) -> String { "tries again at \(time)" }
+    /// `retryTime`: when a queued review that failed tries again.
+    public static func agentReviewStatus(_ status: String, retryTime: String? = nil) -> String {
+        if let retryTime { return "Waiting: \(triesAgain(retryTime))" }
+        return switch status {
         case "queued": "Queued: starts in a few seconds"
         case "running": "Reviewing…"
         case "ready": "Ready: read it, then post or discard"
@@ -462,8 +552,9 @@ public enum Copy {
         default: status
         }
     }
-    public static func agentReviewBadge(_ status: String) -> String? {
-        switch status {
+    public static func agentReviewBadge(_ status: String, retryTime: String? = nil) -> String? {
+        if let retryTime { return "Agent review \(triesAgain(retryTime))" }
+        return switch status {
         case "queued": "Agent review queued"
         case "running": "Agent reviewing now"
         case "ready": "Agent review ready"
@@ -801,6 +892,7 @@ public enum Copy {
         case "review": "Agent Review"
         case "fix": "Agent Fix"
         case "lessons": "Lessons"
+        case "meeting": "Meeting minutes"
         case "office": "Office"
         default: key.prefix(1).uppercased() + key.dropFirst()
         }
@@ -1167,6 +1259,49 @@ public enum Copy {
     public static let lastTwoMinutes = "Last 2 minutes"
     public static let measuring = "Measuring…"
     public static let noProcesses = "Could not list the processes."
+    public static let processOwnerYou = "You"
+    public static let processOwnerOther = "Other user"
+    public static let quitProcess = "Quit process"
+    public static let forceQuitProcess = "Force quit"
+    public static func processSummary(total: Int, mine: Int) -> String {
+        "\(total.formatted()) processes, \(mine.formatted()) yours"
+    }
+    /// The start time under a process's name, such as "Started Dec 4, 2026 at 7:18 PM".
+    public static func processStarted(_ date: Date) -> String {
+        "Started " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+    public static func quitTitle(_ name: String) -> String { "Quit \(name)?" }
+    public static func quitMessage(_ process: ProcessUsage) -> String {
+        "PID \(process.pid). Suica sends SIGTERM so the process can save and shut down cleanly."
+    }
+    public static func forceQuitTitle(_ name: String) -> String { "Force quit \(name)?" }
+    public static func forceQuitMessage(_ process: ProcessUsage) -> String {
+        "PID \(process.pid) did not quit after SIGTERM. Force quit sends SIGKILL, and unsaved work in it is lost."
+    }
+    public static func quitHelp(_ process: ProcessUsage) -> String { "Send SIGTERM to PID \(process.pid)" }
+    /// The button's name for VoiceOver, since the buttons on the page look alike.
+    public static func quitNamed(_ name: String) -> String { "Quit \(name)" }
+    public static func processRefusal(_ refusal: ProcessRefusal) -> String {
+        switch refusal {
+        case .system: "A system process. Suica never stops it."
+        case .otherUser: "Owned by another user."
+        case .session: "Stopping it would end your session."
+        case .suica: "Suica, its agent, or a process it started."
+        case .unknown: "Its command line could not be read, so Suica will not stop it."
+        }
+    }
+    public static func processStopped(_ outcome: ProcessStopOutcome, name: String) -> String {
+        switch outcome {
+        case .refused(let refusal): processRefusal(refusal)
+        case .changed: "\(name) was replaced by another process. Nothing was stopped."
+        case .gone: "\(name) had already exited."
+        case .denied: "macOS did not let Suica stop \(name)."
+        case .stillRunning: "\(name) is still running after SIGTERM."
+        case .stopped: "Stopped \(name)."
+        case .unconfirmed: "Sent the signal to \(name), but could not read the process list to confirm it."
+        case .failed(let code): "Could not stop \(name) (error \(code))."
+        }
+    }
     public static let chartTime = "Time"
     public static let chartUsage = "Usage"
     /// 0.423 → "42%".
@@ -1201,6 +1336,50 @@ public enum Copy {
         case .pluggedIn: "On power adapter"
         case .onBattery: "On battery"
         }
+    }
+    public static let batteryHealth = "Battery health"
+    public static let driveHealth = "SSD health"
+    public static func batteryVerdict(_ level: HealthLevel) -> String {
+        switch level {
+        case .good: "Normal"
+        case .attention, .failing: "Service recommended"
+        case .unknown: "Unknown"
+        }
+    }
+    public static func driveVerdict(_ level: HealthLevel) -> String {
+        switch level {
+        case .good: "Healthy"
+        case .attention: "Needs attention"
+        case .failing: "Failing"
+        case .unknown: "Unknown"
+        }
+    }
+    public static func driveAdvice(_ level: HealthLevel) -> String? {
+        switch level {
+        case .good, .unknown: nil
+        case .attention: "Back up your data."
+        case .failing: "Back up your data now."
+        }
+    }
+    /// For the sidebar's narrow column: the share left while all is well, else one word. Nil when unknown.
+    public static func healthShort(_ level: HealthLevel, share: Double?) -> String? {
+        switch level {
+        case .good: share.map(percent) ?? "Good"
+        case .attention: "Check"
+        case .failing: "Failing"
+        case .unknown: nil
+        }
+    }
+    public static func ofOriginalCapacity(_ share: Double) -> String { "\(percent(share)) of original capacity" }
+    public static func lifeLeft(_ share: Double) -> String { "\(percent(share)) of rated life left" }
+    public static func batteryFacts(_ health: BatteryHealth) -> String {
+        health.cycles.map { $0 == 1 ? "1 charge cycle" : "\($0) charge cycles" } ?? ""
+    }
+    public static func driveFacts(_ health: DriveHealth) -> String {
+        [
+            health.bytesWritten.map { "\(diskBytes($0)) written" }, health.celsius.map { "\($0) °C" },
+            health.mediaErrors.map { $0 == 0 ? "No media errors" : $0 == 1 ? "1 media error" : "\($0) media errors" },
+        ].compactMap(\.self).joined(separator: " · ")
     }
     public static func timeLeft(_ minutes: Int) -> String { "\(Copy.minutes(minutes)) left" }
     public static func thermalState(_ level: ThermalLevel) -> String {
@@ -1378,6 +1557,53 @@ public enum Copy {
     public static let menuBarBadgePicker = "Beside the icon"
     public static let menuBarBadgeHint = "Shown while messages need you."
     public static let popoverCounters = "Show quick actions in the popover"
+    public static let notchToggle = "Show Suica around the notch"
+    public static let notchHint =
+        "On a MacBook with a notch: icons beside it show what the agent is doing. Click it for more. "
+        + "The menu bar icon hides while the notch shows Suica."
+    public static func notchNeedsYou(_ count: Int) -> String { "Needs you · \(count)" }
+    /// Teams messages that need the Owner; waiting agents are listed above the button.
+    public static func notchMessages(_ count: Int) -> String { "Messages · \(count)" }
+    public static func notchToReview(_ count: Int) -> String { "To review · \(count)" }
+    public static let notchPanel = "Suica notch panel"
+    /// Left of the notch, in a few letters: what goes on. The right side names the thread or MR.
+    public static func notchWaitingShort(_ session: WaitingSession) -> String {
+        session.kind == "question" ? "Has a question" : "Needs approval"
+    }
+    public static let notchReviewed = "Last reviewed"
+    public static let notchReviewPosted = "Posted"
+    public static let notchReviewReady = "Ready to post"
+    public static let notchFixingShort = "Fixing"
+    public static func notchFixing(_ title: String) -> String { "Fixing \(title)" }
+    public static func notchFinishedShort(_ run: FinishedRun) -> String { run.failed ? "Failed" : "Finished" }
+    /// Who waits, and for what.
+    public static func notchWaiting(_ session: WaitingSession) -> String {
+        let title = DisplayText.clean(session.title, max: 80)
+        return session.kind == "question" ? "\(title) has a question" : "\(title) needs approval"
+    }
+    public static func notchFinished(_ run: FinishedRun) -> String {
+        "\(DisplayText.clean(run.title, max: 80)) \(run.failed ? "failed" : "finished")"
+    }
+    public static func waitingSince(_ kind: String, _ time: String) -> String {
+        "\(kind == "question" ? "Asked" : "Needs approval since") \(time)"
+    }
+    public static let openT3Code = "Opens T3 Code"
+    public static let t3Unreadable = "Suica cannot read T3 Code's threads, so agents that wait there are not shown."
+    public static func limitWindow(_ window: String) -> String {
+        switch window {
+        case "five_hour": "Claude, 5 hours"
+        case "seven_day": "Claude, week"
+        default: window
+        }
+    }
+    public static func limitResets(_ time: String) -> String { "Resets \(time)" }
+    public static func limitsReadAt(_ time: String) -> String { "Last read by Claude Code \(time)" }
+    public static func notchLimit(_ limit: UsageLimit) -> String {
+        "\(limitWindow(limit.window)): \(limit.percent)% used"
+    }
+    public static func notchReviewing(_ count: Int) -> String {
+        count == 1 ? "Reviewing 1 merge request" : "Reviewing \(count) merge requests"
+    }
     public static let startPagePicker = "Open the window on"
     public static let windowHeading = "Window"
     public static let resetAppearance = "Restore defaults"

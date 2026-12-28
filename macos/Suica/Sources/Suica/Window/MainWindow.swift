@@ -196,6 +196,7 @@ struct MainWindow: View {
     let office: OfficeModel
     let lessons: LessonsModel
     let ideas: IdeasModel
+    let meetings: MeetingsModel
     let plans: PlansModel
     let documents: DocumentsModel
     /// Nil when the app has no agent to update through.
@@ -473,7 +474,7 @@ struct MainWindow: View {
                         let title = DisplayText.clean(item.mrTitle ?? item.mrKey, max: 120)
                         Label(title.isEmpty ? item.mrKey : title, systemImage: "bolt.circle")
                     }
-                    if running.isEmpty, let next = review.queued.first {
+                    if running.isEmpty, let next = review.queued.first(where: { $0.retryDate == nil }) {
                         let title = DisplayText.clean(next.mrTitle ?? next.mrKey, max: 120)
                         Label(Copy.nextQueuedReview(title.isEmpty ? next.mrKey : title), systemImage: "hourglass")
                     }
@@ -619,6 +620,7 @@ struct MainWindow: View {
         case .claudeSkills: ClaudeSkillsView()
         case .developmentCleanup: DevelopmentCleanupView(window: window)
         case .ideas: IdeasView(model: ideas, office: office, plans: plans, navigator: navigator)
+        case .meetings: MeetingsView(model: meetings)
         case .updates:
             if let updates { UpdatesView(model: updates) } else { ContentUnavailableView(Copy.updatesHeading, systemImage: WindowSection.updates.symbol) }
         }

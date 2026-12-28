@@ -11,6 +11,8 @@ struct MenuView: View {
     let onboarding: OnboardingModel
     var updates: UpdatesModel?
     let ideas: IdeasModel
+    let meetings: MeetingsModel
+    let attention: AttentionModel
     @State private var showingCapture = false
     @State private var tab: PanelTab = .recent
     /// Set once the Owner picks a tab, so the opening refresh does not switch it back.
@@ -55,6 +57,7 @@ struct MenuView: View {
         .motion(value: model.confirmation?.id)
         .motion(value: model.isPaused)
         .motion(value: runningReviews.map(\.id))
+        .motion(value: attention.waiting.map(\.id))
         .motion(value: tab)
         // Runs each time the panel opens.
         .task {
@@ -75,6 +78,12 @@ struct MenuView: View {
             header
             if settings.showsPopoverCounters, let state = model.state {
                 quickActions(state).transition(Motion.reveal(motion))
+            }
+            ForEach(attention.waiting.prefix(3)) { session in
+                WaitingRow(session: session) { session.source == "t3" ? openT3Code() : open(.section(.office)) }
+                    .padding(10)
+                    .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .transition(Motion.reveal(motion))
             }
             ForEach(runningReviews, id: \.id) { running in
                 runningReview(running, last: running.id == runningReviews.last?.id)
@@ -289,6 +298,18 @@ struct MenuView: View {
                 Label("Capture idea…", systemImage: "lightbulb")
             }
             .disabled(onboarding.needsSetup)
+            if let since = meetings.recordingSince {
+                StopRecordingButton(model: meetings, since: since)
+            } else {
+                Button {
+                    open(.section(.meetings))
+                } label: {
+                    Image(systemName: "record.circle")
+                }
+                .help(Copy.recordMeeting)
+                .accessibilityLabel(Copy.recordMeeting)
+                .disabled(onboarding.needsSetup)
+            }
             Spacer()
             Button {
                 open(nil)
@@ -304,7 +325,7 @@ struct MenuView: View {
             .help(Copy.appearance)
             .accessibilityLabel(Copy.appearance)
             Button {
-                NSApplication.shared.terminate(nil)
+                LinkDelegate.quit()
             } label: {
                 Image(systemName: "power")
             }

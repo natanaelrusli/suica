@@ -13,7 +13,7 @@ import Testing
         #expect(settings.density == .comfortable)
         #expect(settings.motion == .full)
         #expect(settings.menuBarBadge == .count)
-        #expect(settings.showsPopoverCounters)
+        #expect(settings.showsPopoverCounters && settings.showsNotch)
         #expect(settings.startPage == .overview)
         #expect(settings.menuBarIcon == .penguin && settings.menuBarEmoji == "🍉")
         #expect(settings.backdrop == .wash && settings.celebrations && settings.sound == .off)
@@ -32,6 +32,7 @@ import Testing
         first.motion = .off
         first.menuBarBadge = .dot
         first.showsPopoverCounters = false
+        first.showsNotch = false
         first.startPage = .messages
         first.officeStyle = .brick
         first.officeEnvironment = .snow
@@ -44,7 +45,7 @@ import Testing
         #expect(second.density == .compact)
         #expect(second.motion == .off)
         #expect(second.menuBarBadge == .dot)
-        #expect(!second.showsPopoverCounters)
+        #expect(!second.showsPopoverCounters && !second.showsNotch)
         #expect(second.startPage == .messages)
         #expect(second.officeStyle == .brick && second.officeEnvironment == .snow)
         #expect(!second.glassEnabled && second.glassOpacity == 65)

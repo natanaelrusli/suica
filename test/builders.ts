@@ -34,6 +34,7 @@ export function mr(
     reviewers: [],
     notes: [],
     pipeline: null,
+    mergeStatus: null,
     ...overrides,
   };
 }

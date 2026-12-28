@@ -32,6 +32,21 @@ export class RunFailure extends Error {
   }
 }
 
+/** A failure that is likely to pass when the same step runs again (a network blip, GitLab not caught up yet). */
+export class RetryableFailure extends RunFailure {
+  constructor(message: string) {
+    super(message);
+    this.name = "RetryableFailure";
+  }
+}
+
+/** The model CLI ran but gave no usable answer (stopped, crashed, empty): each new try costs a whole run. */
+export class ModelFailure extends RunFailure {}
+
+/** claude's own words for a limit that passes by itself; a run refused for one has cost nothing. */
+const BUSY =
+  /\b(?:usage|session|rate|weekly|hour) limit|hit your limit|overloaded|\b(?:429|529)\b/i;
+
 /** How hard the CLI thinks, lowest first; `review.effort` picks one. */
 export const REVIEW_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
@@ -39,8 +54,8 @@ export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
 /** Codex stops at xhigh. */
 const codexEffort = (effort: ReviewEffort): string => (effort === "max" ? "xhigh" : effort);
 
-/** review: read-only; fix: may edit files inside the working folder; judge: no tools at all. */
-export type InvocationMode = "review" | "fix" | "judge";
+/** review: read-only; fix: may edit files inside the working folder; judge: no tools at all; minutes: as judge, and the CLI keeps no copy. */
+export type InvocationMode = "review" | "fix" | "judge" | "minutes";
 
 const CLAUDE_TOOLS: Record<InvocationMode, readonly string[]> = {
   // The MR is untrusted, so no shell, no web, no edits.
@@ -49,6 +64,8 @@ const CLAUDE_TOOLS: Record<InvocationMode, readonly string[]> = {
   fix: ["Read", "Glob", "Grep", "Edit", "Write"],
   // The approval judge reads only the review in its prompt.
   judge: [],
+  // A meeting's transcript comes in the prompt too.
+  minutes: [],
 };
 
 /**
@@ -85,6 +102,10 @@ export function buildInvocation(
         "--permission-mode",
         "dontAsk",
         "--strict-mcp-config",
+        // The judge reads only its prompt: skipping the user's settings (plugins, hooks) halves its start-up.
+        ...(tools.length === 0 ? ["--setting-sources", ""] : []),
+        // Deleting a meeting must delete its transcript everywhere on this Mac.
+        ...(mode === "minutes" ? ["--no-session-persistence"] : []),
       ],
     };
   }
@@ -96,6 +117,10 @@ export function buildInvocation(
       mode === "fix" ? "workspace-write" : "read-only",
       // A fix may write in its folder but never reach the network, whatever the Owner's codex config says.
       ...(mode === "fix" ? ["-c", "sandbox_workspace_write.network_access=false"] : []),
+      // Codex has no list of tools: without these two it could read files of this Mac into the minutes.
+      ...(mode === "minutes"
+        ? ["-c", "features.shell_tool=false", "-c", "features.unified_exec=false"]
+        : []),
       "--skip-git-repo-check",
       "--ephemeral",
       "--json",
@@ -148,12 +173,15 @@ function claudeResult(stdout: string): unknown {
 /** Reads `claude -p --output-format stream-json --verbose`: the review is in its result event. */
 export function parseClaudeOutput(stdout: string): RunResult {
   const raw = claudeResult(stdout);
-  if (raw === undefined) throw new RunFailure("claude output was not JSON");
+  if (raw === undefined) throw new ModelFailure("claude output was not JSON");
   const parsed = claudeSchema.safeParse(raw);
-  if (!parsed.success) throw new RunFailure("unexpected claude output shape");
+  if (!parsed.success) throw new ModelFailure("unexpected claude output shape");
   const { is_error: isError, result, subtype, modelUsage } = parsed.data;
   if (isError || result === undefined || result.trim() === "") {
-    throw new RunFailure(`claude did not finish the review (${subtype ?? "error"})`);
+    if (isError && BUSY.test(result ?? "")) {
+      throw new RetryableFailure("claude is over its usage limit or overloaded");
+    }
+    throw new ModelFailure(`claude did not finish the review (${subtype ?? "error"})`);
   }
   const entries = Object.entries(modelUsage ?? {});
   const models = entries.map(([, usage]) => usage);
@@ -191,7 +219,7 @@ const codexUsageSchema = z.object({
 
 /** Reads the `codex exec --json` event stream for usage; the review is the last message file. */
 export function parseCodexOutput(stdout: string, lastMessage: string): RunResult {
-  if (lastMessage.trim() === "") throw new RunFailure("codex did not finish the review");
+  if (lastMessage.trim() === "") throw new ModelFailure("codex did not finish the review");
   let tokens: RunTokens | null = null;
   for (const line of stdout.split("\n")) {
     if (!line.includes('"turn.completed"')) continue;

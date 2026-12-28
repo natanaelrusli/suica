@@ -22,6 +22,7 @@
 | P10 | [Review lessons](2026-10-26-review-lessons.md) | [design](../specs/2026-10-26-review-lessons-design.md) | `feat/no-ticket-review-lessons` | **Merged** | 2026-10-26 (a4f3020), folder picker 51d1980 | 69 |
 | P11 | [OTA updates](2026-10-28-ota-updates.md) | none (decisions in the plan) | `feat/no-ticket-ota-updates` | **Implemented on branch, not merged** | not merged | 37 |
 | P12 | [Lessons usage log](2026-10-29-lessons-usage-log.md) | [design](../specs/2026-10-29-lessons-usage-log-design.md) | `feat/no-ticket-lessons-usage` | **Implemented on branch, not merged** | not merged | 30 |
+| P13 | [Meeting notes](2026-12-28-meeting-notes.md) | [design](../specs/2026-12-28-meeting-notes-design.md) | `feat/meeting-notes` | **Implemented on branch, not merged** | not merged | 38 |
 
 ## 2. Branches and merge commits per plan
 

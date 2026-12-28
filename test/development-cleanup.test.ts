@@ -298,7 +298,7 @@ describe("worktree cleanup", () => {
       inspectWorktrees(repo, "main").entries.find((entry) => entry.branch === "sequencer-test")
         ?.reason,
     ).toContain("sequencer");
-  });
+  }, 30_000); // a dozen real git worktree commands: about 5s on a loaded machine
 
   function fixtureRepo() {
     const root = mkdtempSync(join(tmpdir(), "suica-worktrees-"));

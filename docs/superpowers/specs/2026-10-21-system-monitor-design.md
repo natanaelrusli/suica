@@ -17,7 +17,7 @@ A **System** page in the app window that shows how hard this Mac is working righ
   - **Battery**: charge, charging or on battery, and time left when macOS knows it. Hidden on a Mac without a battery.
   - **Thermal**: macOS's thermal state (nominal, fair, serious, critical) and the uptime.
 - Bars and lines turn orange above 75 % and red above 90 % (_my call_). This applies to the CPU and memory lines and the memory and disk bars; the network lines have no ceiling to be a share of, and the battery bar stays green, since a full battery is good (_my call_, while building).
-- **Top processes**: the ten processes with the highest CPU, or with the most memory, switched by a segmented control; name, PID, CPU % and memory. Read with `/bin/ps -Aceo pid=,pcpu=,rss=,comm=`, so processes of other users and root show too, without extra permissions.
+- **Top processes**: the ten processes with the highest CPU, or with the most memory, switched by a segmented control; name, PID, CPU % and memory. Read with `/bin/ps -Aceo pid=,uid=,ppid=,pcpu=,rss=,lstart=,comm=`, so processes of other users and root show too, without extra permissions. (Superseded for the stop action and owner/start columns by 2026-12-10-system-process-actions-design.md.)
 - The page samples every two seconds while it is open and stops with it, as the Office does. History is kept in memory for the page's lifetime only (60 samples), never written to disk.
 
 ## Not done

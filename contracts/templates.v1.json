@@ -322,6 +322,22 @@
       "text": "🛠️ Perbaikan pipeline siap\n{{mr.title}}: periksa perubahannya di Suica, lalu push.",
       "custom": false,
       "defaultText": "🛠️ Perbaikan pipeline siap\n{{mr.title}}: periksa perubahannya di Suica, lalu push."
+    },
+    {
+      "name": "alert.merge-ready",
+      "group": "alert",
+      "placeholders": ["mr.title", "mr.iid", "mr.project", "mr.url"],
+      "text": "🎉 Siap di-merge: {{mr.title}}\n!{{mr.iid}} · {{mr.project}}",
+      "custom": false,
+      "defaultText": "🎉 Siap di-merge: {{mr.title}}\n!{{mr.iid}} · {{mr.project}}"
+    },
+    {
+      "name": "alert.merge-blocked",
+      "group": "alert",
+      "placeholders": ["mr.title", "mr.iid", "mr.project", "mr.url", "merge.reason"],
+      "text": "🚧 Belum bisa di-merge: {{mr.title}}\n!{{mr.iid}} · {{merge.reason}}",
+      "custom": false,
+      "defaultText": "🚧 Belum bisa di-merge: {{mr.title}}\n!{{mr.iid}} · {{merge.reason}}"
     }
   ],
   "emoji": {

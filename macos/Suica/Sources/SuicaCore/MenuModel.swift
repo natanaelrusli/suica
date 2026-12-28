@@ -11,13 +11,41 @@ public final class MenuModel {
     public private(set) var busyIds: Set<Int> = []
     public private(set) var confirmation: OutboxItem?
     public private(set) var clearingRecent = false
+    /// The agent is fetching from GitLab right now.
+    public private(set) var isPolling = false
 
     @ObservationIgnored private let client: any AgentClient
     @ObservationIgnored private var latestRefresh = 0
     @ObservationIgnored private var pauseInFlight = false
+    @ObservationIgnored private let showPollFor: Duration
+    @ObservationIgnored private let pollLimit: Duration
+    @ObservationIgnored private var pollShownAt = ContinuousClock.now
+    @ObservationIgnored private var pollEnd: Task<Void, Never>?
 
-    public init(client: any AgentClient) {
+    /// `showPollFor`: a shorter poll still shows this long, so it does not flash by. `pollLimit`: an agent that was
+    /// killed in the middle of a poll never says that it ended.
+    public init(client: any AgentClient, showPollFor: Duration = .seconds(2), pollLimit: Duration = .seconds(120)) {
         self.client = client
+        self.showPollFor = showPollFor
+        self.pollLimit = pollLimit
+    }
+
+    /// The agent started or ended a poll.
+    public func pollChanged(running: Bool) {
+        if running {
+            pollShownAt = .now
+            isPolling = true
+        }
+        guard isPolling else { return }
+        // What the poll found shows at once, not at the next turn of the refresh loop.
+        if !running { Task { await refresh() } }
+        let end = pollShownAt + (running ? pollLimit : showPollFor)
+        pollEnd?.cancel()
+        pollEnd = Task { [weak self] in
+            try? await Task.sleep(until: end, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.isPolling = false
+        }
     }
 
     /// The Owner closed the banner; the next action sets a new one.
@@ -150,7 +178,7 @@ public final class MenuModel {
         return code
     }
 
-    static func message(for error: AgentError) -> String {
+    public static func message(for error: AgentError) -> String {
         switch error {
         case .timedOut: Copy.agentTimedOut
         case .unsupportedVersion: Copy.agentOutdated

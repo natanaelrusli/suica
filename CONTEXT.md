@@ -148,6 +148,18 @@ _Avoid_: Seat, slot
 The name of a Session as its Coding Agent knows it (Claude Code's session name) or, failing that, the first line of its first prompt.
 _Avoid_: Session name, label
 
+**Meeting**:
+An offline conversation the Owner recorded with Suica, with its Transcript and its Minutes.
+_Avoid_: Recording, call
+
+**Transcript**:
+What was said in a Meeting, as timed lines without speaker names.
+_Avoid_: Captions, log
+
+**Minutes**:
+The summary, decisions, action items and open questions a model wrote from a Transcript.
+_Avoid_: MoM, notes, recap
+
 **Chat Panel**:
 The view of a Session's conversation that opens when its figure is clicked in the Office, with a field to send its agent a message.
 _Avoid_: Chat window, transcript view

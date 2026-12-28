@@ -80,7 +80,7 @@ function newestTranscript(home: string, cwd: string): { path: string; mtime: num
   return best;
 }
 
-function mapStatus(raw: unknown): OfficeStatus {
+export function mapStatus(raw: unknown): OfficeStatus {
   if (raw === "busy") return "working";
   if (typeof raw === "string" && /wait|input|permission|approv/i.test(raw)) return "waiting";
   return "idle";

@@ -2,13 +2,20 @@ import Charts
 import SuicaCore
 import SwiftUI
 
-/// How hard this Mac is working: CPU, memory, disk, network, battery and heat, and the processes
-/// using the most. It samples every two seconds while it is on screen and keeps nothing after.
+/// The health of the SSD and battery, then how hard this Mac is working: CPU, memory, disk, network,
+/// battery and heat, and the processes using the most. It samples every two seconds while it is on screen and keeps nothing after.
 struct SystemView: View {
     @State private var model = SystemModel()
     @State private var wide = false
     /// False while the window is minimized, hidden or covered: nothing is sampled then.
     @State private var windowVisible = true
+    // Dialogs live on the page, not the rows: the rows are rebuilt every two seconds.
+    @State private var candidate: ProcessUsage?
+    @State private var confirmingQuit = false
+    @State private var forceCandidate: ProcessUsage?
+    @State private var confirmingForce = false
+    @State private var stopping = false
+    @State private var stopMessage: String?
     @Environment(\.metrics) private var metrics
 
     var body: some View {
@@ -32,6 +39,28 @@ struct SystemView: View {
             guard windowVisible else { return }
             await model.runSampleLoop(every: .seconds(2))
         }
+        .task(id: windowVisible) {
+            guard windowVisible else { return }
+            await model.loadHealth()
+        }
+        .confirmationDialog(
+            candidate.map { Copy.quitTitle($0.displayName) } ?? "", isPresented: $confirmingQuit,
+            titleVisibility: .visible, presenting: candidate
+        ) { process in
+            Button(Copy.quitProcess, role: .destructive) { Task { await stop(process, force: false) } }
+            Button(Copy.confirmCancel, role: .cancel) {}
+        } message: { process in
+            Text(Copy.quitMessage(process))
+        }
+        .confirmationDialog(
+            forceCandidate.map { Copy.forceQuitTitle($0.displayName) } ?? "", isPresented: $confirmingForce,
+            titleVisibility: .visible, presenting: forceCandidate
+        ) { process in
+            Button(Copy.forceQuitProcess, role: .destructive) { Task { await stop(process, force: true) } }
+            Button(Copy.confirmCancel, role: .cancel) {}
+        } message: { process in
+            Text(Copy.forceQuitMessage(process))
+        }
     }
 
     // MARK: Cards
@@ -40,6 +69,14 @@ struct SystemView: View {
         if wide {
             // A grid, so the two cards of a row end on one line.
             Grid(horizontalSpacing: metrics.gap, verticalSpacing: metrics.gap) {
+                GridRow {
+                    if readout.battery != nil {
+                        driveHealthCard
+                        batteryHealthCard
+                    } else {
+                        driveHealthCard.gridCellColumns(2)
+                    }
+                }
                 GridRow {
                     cpuCard(readout)
                     memoryCard(readout)
@@ -58,6 +95,8 @@ struct SystemView: View {
                 }
             }
         } else {
+            driveHealthCard
+            if readout.battery != nil { batteryHealthCard }
             cpuCard(readout)
             memoryCard(readout)
             networkCard
@@ -163,6 +202,44 @@ struct SystemView: View {
         }
     }
 
+    private var driveHealthCard: some View {
+        let drive = model.health?.drive
+        return healthCard(
+            Copy.driveHealth, symbol: "internaldrive", level: drive?.level,
+            verdict: drive.map { Copy.driveVerdict($0.level) }, share: drive?.lifeLeft,
+            shareText: drive?.lifeLeft.map(Copy.lifeLeft), facts: drive.map(Copy.driveFacts),
+            advice: drive.flatMap { Copy.driveAdvice($0.level) })
+    }
+
+    private var batteryHealthCard: some View {
+        let battery = model.health?.battery
+        return healthCard(
+            Copy.batteryHealth, symbol: "battery.100percent", level: battery?.level,
+            verdict: battery.map { Copy.batteryVerdict($0.level) }, share: battery?.maximumCapacity,
+            shareText: battery?.maximumCapacity.map(Copy.ofOriginalCapacity), facts: battery.map(Copy.batteryFacts),
+            advice: nil)
+    }
+
+    private func healthCard(
+        _ title: String, symbol: String, level: HealthLevel?, verdict: String?, share: Double?, shareText: String?,
+        facts: String?, advice: String?
+    ) -> some View {
+        let color = (level ?? .unknown).color
+        return Card(title: title, symbol: symbol, fillsHeight: wide) {
+            HStack(spacing: 8) {
+                if let level {
+                    StatusDot(color: color, active: level == .attention || level == .failing)
+                }
+                Figure(
+                    value: verdict ?? (model.health == nil ? Copy.measuring : Copy.readingUnavailable),
+                    detail: shareText)
+            }
+            if let share { UsageBar(share: share, color: color) }
+            if let advice { Text(advice).font(.callout.weight(.semibold)).foregroundStyle(color) }
+            if let facts, !facts.isEmpty { Text(facts).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
     private func thermalCard(_ readout: SystemReadout) -> some View {
         Card(title: Copy.thermal, symbol: "thermometer.medium", fillsHeight: wide) {
             HStack(spacing: 8) {
@@ -180,6 +257,8 @@ struct SystemView: View {
     /// animation alone took a quarter of a core.
     private var processesCard: some View {
         let processes = model.topProcesses
+        let everything = model.latest?.processes ?? []
+        let mine = everything.filter { $0.uid == getuid() }.count
         return Card(title: Copy.topProcesses, symbol: "list.number") {
             Picker(Copy.topProcesses, selection: $model.processOrder) {
                 Text(Copy.cpu).tag(ProcessOrder.cpu)
@@ -188,6 +267,11 @@ struct SystemView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            Text(Copy.processSummary(total: everything.count, mine: mine))
+                .font(.caption).foregroundStyle(.secondary)
+            if let stopMessage {
+                Text(stopMessage).font(.caption).foregroundStyle(.secondary)
+            }
             if processes.isEmpty {
                 Text(Copy.noProcesses).foregroundStyle(.tertiary)
             } else {
@@ -204,21 +288,53 @@ struct SystemView: View {
                     .foregroundStyle(.secondary)
                     Divider()
                     ForEach(processes) { process in
+                        let refusal = ProcessStopper.refusal(for: process, among: everything)
                         GridRow {
-                            Text(process.name)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .help(process.name)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(process.displayName)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(Self.processCaption(process))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Text(String(process.pid)).foregroundStyle(.secondary)
                             Text(Copy.processCPU(process.cpu))
                             Text(Copy.memoryBytes(process.memory))
+                            // Disabled rather than hidden, so the tooltip says why it cannot be stopped.
+                            Button(Copy.quitProcess, systemImage: "xmark.circle") {
+                                candidate = process
+                                confirmingQuit = true
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .disabled(refusal != nil || stopping)
+                            .help(refusal.map(Copy.processRefusal) ?? Copy.quitHelp(process))
+                            .accessibilityLabel(Copy.quitNamed(process.displayName))
                         }
                         .font(.callout.monospacedDigit())
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
+        }
+    }
+
+    private static func processCaption(_ process: ProcessUsage) -> String {
+        let owner = process.uid == getuid() ? Copy.processOwnerYou : Copy.processOwnerOther
+        guard let date = SystemMath.startDate(process.started) else { return owner }
+        return "\(owner) · \(Copy.processStarted(date))"
+    }
+
+    /// Quits or force-quits the chosen process, then offers the force quit if SIGTERM did not work.
+    private func stop(_ process: ProcessUsage, force: Bool) async {
+        stopping = true
+        let outcome = await model.stop(process, force: force)
+        stopping = false
+        stopMessage = Copy.processStopped(outcome, name: process.displayName)
+        if outcome == .stillRunning, !force {
+            forceCandidate = process
+            confirmingForce = true
         }
     }
 
@@ -250,6 +366,17 @@ struct SystemView: View {
         case ..<0.63: "battery.50percent"
         case ..<0.88: "battery.75percent"
         default: "battery.100percent"
+        }
+    }
+}
+
+extension HealthLevel {
+    var color: Color {
+        switch self {
+        case .good: .green
+        case .attention: .orange
+        case .failing: .red
+        case .unknown: .gray
         }
     }
 }

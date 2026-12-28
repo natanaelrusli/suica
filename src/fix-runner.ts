@@ -263,9 +263,14 @@ export async function runAgentFix(baseDeps: FixDeps, row: FixRow): Promise<void>
   }
   const cancel = new AbortController();
   const watch = setInterval(() => {
-    if (store.fixes.get(row.id)?.status !== "running") cancel.abort();
+    try {
+      if (store.fixes.get(row.id)?.status !== "running") cancel.abort();
+    } catch {
+      // A busy database: the next check reads it.
+    }
   }, baseDeps.cancelCheckMs ?? CANCEL_CHECK_MS);
   watch.unref();
+  const letSleep = baseDeps.keepAwake?.();
   const deps: FixDeps = {
     ...baseDeps,
     signal:
@@ -441,6 +446,7 @@ export async function runAgentFix(baseDeps: FixDeps, row: FixRow): Promise<void>
     });
   } finally {
     clearInterval(watch);
+    letSleep?.();
     if (!ready) rmSync(dir, { recursive: true, force: true });
   }
 }

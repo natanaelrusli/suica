@@ -151,6 +151,9 @@ function row(overrides: Partial<AgentReviewRow> = {}): AgentReviewRow {
     body: "# Review\n/close\nping @bob",
     detail: "",
     activity: [],
+    retries: 0,
+    lostRuns: 0,
+    retryAt: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -764,6 +767,207 @@ describe("runAgentReview", () => {
     expect(failed).not.toContain("Add thing");
   });
 
+  describe("transient failures", () => {
+    const fast = { retryDelaysMs: [0, 0] };
+    const cloneFailing =
+      (h: ReturnType<typeof harness>, failures: number, stderr: string): Exec =>
+      (file, args, options) => {
+        if (file === "git" && args.includes("clone") && failures-- > 0) {
+          return Promise.reject(Object.assign(new Error("x"), { code: 128, stderr }));
+        }
+        return h.deps.exec(file, args, options);
+      };
+    const clones = (h: ReturnType<typeof harness>): number =>
+      h.calls.filter((call) => call.args.includes("clone")).length;
+
+    it("clones again after a dropped connection and reviews the MR", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const exec = cloneFailing(h, 1, "fatal: early EOF");
+      await runAgentReview({ ...h.deps, ...fast, exec }, queued);
+      expect(h.db.getAgentReview(queued.id)?.status).toBe("ready");
+      expect(clones(h)).toBe(1);
+    });
+
+    it("does not retry a refused SSH key", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const exec = cloneFailing(h, 5, "git@host: Permission denied (publickey).");
+      await runAgentReview({ ...h.deps, ...fast, exec }, queued);
+      expect(h.db.getAgentReview(queued.id)).toMatchObject({
+        status: "failed",
+        detail:
+          "checkout of the source branch failed (SSH access to GitLab was refused (see madhani-dev-setup))",
+      });
+    });
+
+    /** Runs the review whenever it is due at one of `wakes` (minutes); its status after each. */
+    const runAt = async (
+      h: ReturnType<typeof harness>,
+      deps: ReviewDeps,
+      wakes: readonly number[],
+    ): Promise<(string | undefined)[]> => {
+      const { id } = h.queue();
+      const seen: (string | undefined)[] = [];
+      for (const minute of wakes) {
+        const now = NOW + minute * 60_000;
+        const due = h.db.nextQueuedAgentReview(now);
+        if (due !== undefined) await runAgentReview({ ...deps, now: () => now }, due);
+        seen.push(h.db.getAgentReview(id)?.status);
+      }
+      return seen;
+    };
+
+    it("survives a night of short wakes without a network and reviews the MR in the morning", async () => {
+      const h = harness();
+      // A closed Mac that wakes for seconds every quarter of an hour, for ten hours.
+      const night = Array.from({ length: 40 }, (_, i) => i * 15);
+      const exec = cloneFailing(h, 40 * 3, "ssh: Could not resolve hostname");
+      const seen = await runAt(h, { ...h.deps, ...fast, exec }, [...night, 610]);
+      expect(new Set(seen.slice(0, -1))).toEqual(new Set(["queued"]));
+      expect(seen.at(-1)).toBe("ready");
+      // Nobody is told about a failure that passed.
+      expect(h.notifications.map((n) => n.title)).toEqual(["🤖 Review agen siap"]);
+    });
+
+    it("waits before the next try, holds nobody up meanwhile, and starts at once when asked", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const exec = cloneFailing(h, 99, "fatal: early EOF");
+      const awake: string[] = [];
+      const keepAwake = (): (() => void) => {
+        awake.push("on");
+        return () => void awake.push("off");
+      };
+      await runAgentReview({ ...h.deps, ...fast, exec, keepAwake }, queued);
+      expect(awake).toEqual(["on", "off"]);
+      expect(h.db.getAgentReview(queued.id)).toMatchObject({
+        status: "queued",
+        detail: "Waiting to try again: checkout of the source branch failed (code 128).",
+        retries: 1,
+        lostRuns: 0,
+        retryAt: NOW + 60_000,
+      });
+      expect(h.db.nextQueuedAgentReview(NOW)).toBeUndefined();
+      const other = h.db.queueAgentReview("g/p!8", "auto", NOW);
+      expect(h.db.nextQueuedAgentReview(NOW)?.id).toBe(other);
+      expect(h.db.nextQueuedAgentReview(NOW + 60_000)?.id).toBe(queued.id);
+      expect(h.db.queueAgentReview("g/p!7", "manual", NOW)).toBe(queued.id);
+      expect(h.db.queueAgentReview("g/p!7", "manual", NOW)).toBeUndefined();
+      expect(h.db.getAgentReview(queued.id)).toMatchObject({ retryAt: null, detail: "" });
+      expect(h.db.nextQueuedAgentReview(NOW)?.id).toBe(queued.id);
+    });
+
+    it("stops saying that it waits once the next try runs", async () => {
+      const h = harness();
+      const queued = h.queue();
+      const failing = cloneFailing(h, 1, "fatal: early EOF");
+      const details: (string | undefined)[] = [];
+      const exec: typeof failing = (...args) => {
+        details.push(h.db.getAgentReview(queued.id)?.detail);
+        return failing(...args);
+      };
+      await runAgentReview({ ...h.deps, retryDelaysMs: [], exec }, queued);
+      const waiting = h.db.getAgentReview(queued.id);
+      expect(waiting?.detail).toContain("Waiting to try again");
+      details.length = 0;
+      if (waiting !== undefined)
+        await runAgentReview({ ...h.deps, retryDelaysMs: [], exec }, waiting);
+      expect(details.length).toBeGreaterThan(0);
+      expect(new Set(details)).toEqual(new Set([""]));
+    });
+
+    it("gives up on a clone that kept failing for a day", async () => {
+      const h = harness();
+      const exec = cloneFailing(h, 999, "fatal: early EOF");
+      const day = Array.from({ length: 100 }, (_, i) => i * 15);
+      const seen = await runAt(h, { ...h.deps, ...fast, exec }, day);
+      expect(seen[95]).toBe("queued");
+      expect(seen.at(-1)).toBe("failed");
+      expect(h.notifications.map((n) => n.title)).toEqual(["❌ Review agen gagal"]);
+    });
+
+    it("runs a model that fails three times at most, and one over its limit until it is not", async () => {
+      const broken = harness({ cliFails: true });
+      const seen = await runAt(broken, { ...broken.deps, ...fast }, [0, 1, 3, 60, 120]);
+      expect(seen).toEqual(["queued", "queued", "failed", "failed", "failed"]);
+      expect(broken.calls.filter((call) => call.file === "/bin/claude")).toHaveLength(3);
+
+      const limited = harness({
+        cliStdout: JSON.stringify({ is_error: true, result: "You've hit your session limit" }),
+      });
+      expect(
+        await runAt(limited, { ...limited.deps, ...fast }, [0, 1, 3, 60, 120, 240]),
+      ).not.toContain("failed");
+    });
+
+    it("reviews an MR again that changed while it was reviewed, instead of leaving it unposted", async () => {
+      const h = harness({ autoPost: true });
+      const { id } = h.queue();
+      let description = "desc";
+      const graphql: GraphqlRunner = (query, variables) =>
+        query.includes("mergeRequest(")
+          ? Promise.resolve(detailRaw({ description }))
+          : h.deps.graphql(query, variables);
+      const exec: Exec = (file, args, options) => {
+        if (file === "/bin/claude" && description === "desc") description = "edited meanwhile";
+        return h.deps.exec(file, args, options);
+      };
+      await runAgentReview({ ...h.deps, graphql, exec }, h.db.getAgentReview(id)!);
+      expect(h.db.getAgentReview(id)).toMatchObject({ status: "queued", lostRuns: 1 });
+      const later = NOW + 60 * 60_000;
+      const due = h.db.nextQueuedAgentReview(later);
+      await runAgentReview({ ...h.deps, graphql, exec, now: () => later }, due!);
+      expect(h.db.getAgentReview(id)?.status).toBe("posted");
+    });
+
+    it("reads the MR again when GitLab is unreachable or has no diff version for the head yet", async () => {
+      for (const flaky of ["graphql", "versions"] as const) {
+        const h = harness();
+        const queued = h.queue();
+        let failed = false;
+        const trip = <T>(real: () => Promise<T>, fail: () => Promise<T>): Promise<T> => {
+          if (failed) return real();
+          failed = true;
+          return fail();
+        };
+        const deps: ReviewDeps = {
+          ...h.deps,
+          ...fast,
+          graphql: (query, variables) =>
+            flaky === "graphql"
+              ? trip(
+                  () => h.deps.graphql(query, variables),
+                  () => Promise.reject(new FetchFailure("gitlab-unreachable", "timed out")),
+                )
+              : h.deps.graphql(query, variables),
+          rest: (path) =>
+            flaky === "versions" && path.endsWith("/versions?per_page=100")
+              ? trip(
+                  () => h.deps.rest(path),
+                  () => Promise.resolve([]),
+                )
+              : h.deps.rest(path),
+        };
+        await runAgentReview(deps, queued);
+        expect(h.db.getAgentReview(queued.id)?.status).toBe("ready");
+      }
+    });
+
+    it("does not retry a GitLab refusal", async () => {
+      const h = harness();
+      const queued = h.queue();
+      let calls = 0;
+      const graphql: GraphqlRunner = () => {
+        calls++;
+        return Promise.reject(new FetchFailure("gitlab-auth", "no", 401));
+      };
+      await runAgentReview({ ...h.deps, ...fast, graphql }, queued);
+      expect(calls).toBe(1);
+      expect(h.db.getAgentReview(queued.id)?.status).toBe("failed");
+    });
+  });
+
   it("runs codex with the skill text pasted in when model.cli picks it", async () => {
     const home = tempDir();
     const dir = join(home, ".claude/plugins/cache/m/madhani/1.0.0/skills/madhani-code-review");
@@ -829,7 +1033,8 @@ describe("runAgentReview", () => {
 
     const broken = harness({ cliFails: true });
     const c = broken.queue();
-    await runAgentReview(broken.deps, c);
+    // Its last try: the ones before went back to the queue.
+    await runAgentReview(broken.deps, { ...c, lostRuns: 2 });
     expect(broken.db.getAgentReview(c.id)).toMatchObject({
       status: "failed",
       detail: "claude failed with code 1",
@@ -842,7 +1047,7 @@ describe("runAgentReview", () => {
       cliStdout: JSON.stringify({ is_error: true, subtype: "error_max_turns" }),
     });
     const d = errored.queue();
-    await runAgentReview(errored.deps, d);
+    await runAgentReview(errored.deps, { ...d, lostRuns: 2 });
     expect(errored.db.getAgentReview(d.id)?.detail).toBe(
       "claude did not finish the review (error_max_turns)",
     );
@@ -1302,7 +1507,7 @@ describe("runAgentReview", () => {
     };
     await runAgentReview({ ...h.deps, exec, signal: shutdown.signal }, queued);
     expect(h.db.getAgentReview(queued.id)).toMatchObject({ status: "queued", startedAt: null });
-    expect(h.db.nextQueuedAgentReview()?.id).toBe(queued.id);
+    expect(h.db.nextQueuedAgentReview(NOW)?.id).toBe(queued.id);
     expect(h.notifications).toEqual([]);
   });
 
@@ -1332,7 +1537,7 @@ describe("queueAutomaticReviews", () => {
     const db = store();
     const snap = snapshot({ reviewRequested: [waiting(1, null)] });
     queueAutomaticReviews({ store: db, config: off, log: silent, now: () => NOW }, snap, ["g/p!1"]);
-    expect(db.nextQueuedAgentReview()).toBeUndefined();
+    expect(db.nextQueuedAgentReview(NOW)).toBeUndefined();
   });
 
   it("queues every MR waiting for you that was never reviewed, oldest first, with its title", () => {
@@ -1611,7 +1816,7 @@ describe("createReviewWorker", () => {
     const worker = createReviewWorker(h.deps);
     worker.tick();
     await worker.idle();
-    expect(h.db.nextQueuedAgentReview()?.mrKey).toBe("g/p!7");
+    expect(h.db.nextQueuedAgentReview(NOW)?.mrKey).toBe("g/p!7");
 
     h.db.setPaused(false);
     worker.tick();
@@ -1643,7 +1848,7 @@ describe("createReviewWorker", () => {
       expect(release).toHaveLength(2);
     });
     expect(h.db.agentReviewActivity().running.map((row) => row.mrKey)).toEqual(["g/p!7", "g/p!8"]);
-    expect(h.db.nextQueuedAgentReview()?.mrKey).toBe("g/p!9");
+    expect(h.db.nextQueuedAgentReview(NOW)?.mrKey).toBe("g/p!9");
 
     release.shift()?.();
     await vi.waitFor(() => {
@@ -1671,7 +1876,7 @@ describe("createReviewWorker", () => {
 
     h.db.queueAgentReview("g/p!8", "manual", NOW);
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(h.db.nextQueuedAgentReview()?.mrKey).toBe("g/p!8");
+    expect(h.db.nextQueuedAgentReview(NOW)?.mrKey).toBe("g/p!8");
   });
 });
 
@@ -2236,7 +2441,7 @@ describe("Agent Review logs", () => {
     });
 
     const broken = harness({ cliFails: true });
-    await runAgentReview(broken.deps, broken.queue());
+    await runAgentReview(broken.deps, { ...broken.queue(), lostRuns: 2 });
     expect(find(broken.logs, "agent review failed")?.attributes).toMatchObject({
       reason: "RunFailure",
       detail: "claude failed with code 1",
@@ -2256,7 +2461,7 @@ describe("Agent Review logs", () => {
     expect(logs.map((line) => JSON.parse(line) as Line)).toEqual([
       expect.objectContaining({
         message: "agent review queued",
-        attributes: { id: db.nextQueuedAgentReview()?.id, mr_key: "g/p!1", rereview: false },
+        attributes: { id: db.nextQueuedAgentReview(NOW)?.id, mr_key: "g/p!1", rereview: false },
       }),
     ]);
   });

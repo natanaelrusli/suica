@@ -44,6 +44,8 @@ public struct AgentReviewInfo: Codable, Equatable, Sendable {
     /// Markdown as the model wrote it.
     public let body: String?
     public let detail: String
+    /// Epoch milliseconds: when a queued review tries again after a failure, which `detail` names; else nil.
+    public let retryAt: Int?
     /// What the run did, oldest first (at most the last 50 steps); absent from an older CLI.
     public let activity: [ReviewActivityLine]?
     public let createdAt: Int
@@ -54,7 +56,7 @@ public struct AgentReviewInfo: Codable, Equatable, Sendable {
     public init(
         id: Int, status: String, cli: String? = nil, model: String? = nil, skill: String? = nil, startedAt: Int? = nil,
         headSha: String? = nil, previousSha: String? = nil, body: String? = nil, detail: String = "",
-        activity: [ReviewActivityLine]? = nil, createdAt: Int = 0, updatedAt: Int = 0, repeats: [ReviewRepeat] = []
+        retryAt: Int? = nil, activity: [ReviewActivityLine]? = nil, createdAt: Int = 0, updatedAt: Int = 0, repeats: [ReviewRepeat] = []
     ) {
         self.id = id
         self.status = status
@@ -66,6 +68,7 @@ public struct AgentReviewInfo: Codable, Equatable, Sendable {
         self.previousSha = previousSha
         self.body = body
         self.detail = detail
+        self.retryAt = retryAt
         self.activity = activity
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -73,8 +76,8 @@ public struct AgentReviewInfo: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, status, cli, model, skill, startedAt, headSha, previousSha, body, detail, activity, createdAt,
-            updatedAt, repeats
+        case id, status, cli, model, skill, startedAt, headSha, previousSha, body, detail, retryAt, activity,
+            createdAt, updatedAt, repeats
     }
 
     public init(from decoder: any Decoder) throws {
@@ -89,14 +92,19 @@ public struct AgentReviewInfo: Codable, Equatable, Sendable {
         previousSha = try container.decodeIfPresent(String.self, forKey: .previousSha)
         body = try container.decodeIfPresent(String.self, forKey: .body)
         detail = try container.decode(String.self, forKey: .detail)
+        retryAt = try container.decodeIfPresent(Int.self, forKey: .retryAt)
         activity = try container.decodeIfPresent([ReviewActivityLine].self, forKey: .activity)
         createdAt = try container.decode(Int.self, forKey: .createdAt)
         updatedAt = try container.decode(Int.self, forKey: .updatedAt)
         repeats = try container.decodeIfPresent([ReviewRepeat].self, forKey: .repeats) ?? []
     }
 
-    /// The agent is still on it: the page refreshes until it is done.
+    /// The agent is still on it, or tries again later.
     public var isActive: Bool { status == "queued" || status == "running" || status == "posting" }
+    /// When it tries again after a failure; nil when it does not wait for that, or not any more.
+    public var retryDate: Date? {
+        retryAt.map { Date(timeIntervalSince1970: Double($0) / 1000) }.flatMap { $0 > .now ? $0 : nil }
+    }
     /// Queued or running: the Owner can still cancel it. A post in flight cannot be.
     public var isCancellable: Bool { status == "queued" || status == "running" }
     /// Written and waiting for the Owner to post or discard it.
@@ -687,9 +695,10 @@ public final class ReviewsModel {
         list?.mergeRequests.first { $0.key == key }?.agentReview
     }
 
-    /// True while a review is queued, running or being posted: the page keeps refreshing.
+    /// True while a review is queued, running or being posted: the page keeps refreshing. One that waits to try
+    /// again can wait for hours, so it does not count.
     public var hasActiveAgentReview: Bool {
-        list?.mergeRequests.contains { $0.agentReview?.isActive == true } ?? false
+        list?.mergeRequests.contains { $0.agentReview.map { $0.isActive && $0.retryDate == nil } == true } ?? false
     }
 
     /// How often the page reads the list and the selected MR again: every 3 seconds while a review

@@ -7,6 +7,7 @@ export interface ExecResult {
 }
 
 export interface ExecOptions {
+  /** Time awake: while the Mac sleeps the clock stands still, so a sleep never uses a run's time up. */
   readonly timeoutMs: number;
   /** Working folder of the child; the caller's when absent. */
   readonly cwd?: string;
@@ -25,14 +26,40 @@ export type Exec = (
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
+/** How long a stopped child gets to end by itself before it is killed. */
+const KILL_AFTER_MS = 5_000;
+/** The longest single wait of the timeout: a sleep counts as one of these at most. */
+const TIMEOUT_STEP_MS = 5_000;
+
+/** Calls `onTimeout` after `ms` of time awake; returns how to call it off. */
+export function awakeTimeout(ms: number, onTimeout: () => void): () => void {
+  let left = ms;
+  let timer: NodeJS.Timeout;
+  const next = (): void => {
+    const step = Math.min(left, TIMEOUT_STEP_MS);
+    timer = setTimeout(() => {
+      left -= step;
+      if (left > 0) next();
+      else onTimeout();
+    }, step);
+  };
+  next();
+  return () => clearTimeout(timer);
+}
+
 export const defaultExec: Exec = async (file, args, options) => {
+  const timeout = new AbortController();
   const running = execFileAsync(file, [...args], {
-    timeout: options.timeoutMs,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    signal:
+      options.signal === undefined
+        ? timeout.signal
+        : AbortSignal.any([options.signal, timeout.signal]),
     maxBuffer: MAX_BUFFER_BYTES,
     encoding: "utf8",
   });
+  const { child } = running;
+  const stopClock = awakeTimeout(options.timeoutMs, () => timeout.abort());
   const onLine = options.onStdoutLine;
   let partial = "";
   if (onLine !== undefined) {
@@ -42,7 +69,22 @@ export const defaultExec: Exec = async (file, args, options) => {
       for (const line of lines) onLine(line);
     });
   }
-  const { stdout, stderr } = await running;
+  let result: ExecResult;
+  try {
+    result = await running;
+  } catch (error) {
+    // Asked to stop but still there: a child that ignores SIGTERM must not live on.
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      const kill = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+      child.once("exit", () => clearTimeout(kill));
+    }
+    throw timeout.signal.aborted && error instanceof Error
+      ? Object.assign(error, { killed: true, code: undefined })
+      : error;
+  } finally {
+    stopClock();
+  }
+  const { stdout, stderr } = result;
   if (onLine !== undefined && partial !== "") onLine(partial);
   return { stdout, stderr };
 };

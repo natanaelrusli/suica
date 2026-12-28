@@ -24,3 +24,19 @@ git worktree add /tmp/suica-review-after <after-revision>
 Run both on an otherwise idle machine. Compare the JSON fields directly; fixture configuration and runtime metadata should match. Remove only those two temporary worktrees after retaining any artifacts you need.
 
 No before/after performance claim is made here. These synthetic results do not measure GitLab latency, real clone cost, model quality, production workload, or network variance. Fixed fake model latency makes the worker's orchestration measurable and repeatable, not representative of end-to-end production speed. Consider checkout caching only as a separate change if real measurements show checkout dominates.
+
+## Measured on real reviews (2026-12-10)
+
+Baseline from 225 production reviews (`agent review stage` lines in `~/Library/Logs/suica/*.log`), p50 / p95 in ms:
+
+| Stage | p50 | p95 |
+|---|---|---|
+| input | 1 820 | 17 192 |
+| checkout | 4 031 | 44 880 |
+| model | 47 140 | 130 337 |
+| judge | 7 825 | 23 900 |
+| posting | 5 112 | 16 394 |
+
+Judge start-up change: the judge reads only its prompt, so `claude` now runs it with `--setting-sources ""` (no plugins or hooks to load). Same real `claude` CLI, same prompt, 6 alternating runs each: p50 6 676 → 4 831 ms, mean 6 912 → 4 435 ms. Re-read the `judge` stage in the logs after a few days of use to confirm it in production.
+
+Tried and dropped: replacing clone + fetch-by-SHA with init + fetch-by-SHA saved about 0.3 s on a 26 MB repo, within noise.

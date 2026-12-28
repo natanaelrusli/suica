@@ -48,9 +48,15 @@ describe("buildAgentState", () => {
     const agentReview = {
       running,
       runningReviews: [running],
-      queued: [{ id: 5, mrKey: "g/p!8", mrTitle: null }],
+      queued: [{ id: 5, mrKey: "g/p!8", mrTitle: null, retryAt: 1792149000000 }],
     };
-    expect(buildAgentState({ ...base, rows, agentReview })).toEqual(golden);
+    const runningFixes = [{ id: 2, mrKey: "g/p!5", mrTitle: null }];
+    const recentReviews = [
+      { id: 3, mrKey: "g/p!6", mrTitle: "Fix thing", posted: true, at: 1792148300000 },
+    ];
+    expect(buildAgentState({ ...base, rows, agentReview, runningFixes, recentReviews })).toEqual(
+      golden,
+    );
   });
 
   it("lists a Re-review Nudge under its own kind, and never marks it as an approval notice", () => {

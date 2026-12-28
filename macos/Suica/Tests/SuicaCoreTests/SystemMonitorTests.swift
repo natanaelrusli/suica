@@ -64,20 +64,33 @@ import Testing
 
 @Test func parsesPsOutputWithSpacesInNamesAndSkipsBadLines() {
     let output = """
-            1   0.0  12345 launchd
-          654  12.5 204800 Google Chrome Helper (Renderer)
+            1     0     0   0.0  12345 Fri Dec  4 19:18:57 2026 launchd
+          654   501     1  12.5 204800 Wed Dec  9 08:00:01 2026 Google Chrome Helper (Renderer)
           bad line
         77 x 10 name
           88   1.0
-          99   3.25    512   Code Helper
+          99   501   1   3.25    512 Thu Dec 10 09:30:00 2026   Code Helper
         """
     let processes = SystemMath.parseProcesses(output)
     #expect(
         processes == [
-            ProcessUsage(pid: 1, cpu: 0, memory: 12_345 * 1024, name: "launchd"),
-            ProcessUsage(pid: 654, cpu: 12.5, memory: 204_800 * 1024, name: "Google Chrome Helper (Renderer)"),
-            ProcessUsage(pid: 99, cpu: 3.25, memory: 512 * 1024, name: "Code Helper"),
+            ProcessUsage(
+                pid: 1, cpu: 0, memory: 12_345 * 1024, name: "launchd", uid: 0, parentPID: 0,
+                started: "Fri Dec 4 19:18:57 2026"),
+            ProcessUsage(
+                pid: 654, cpu: 12.5, memory: 204_800 * 1024, name: "Google Chrome Helper (Renderer)", uid: 501,
+                parentPID: 1, started: "Wed Dec 9 08:00:01 2026"),
+            ProcessUsage(
+                pid: 99, cpu: 3.25, memory: 512 * 1024, name: "Code Helper", uid: 501, parentPID: 1,
+                started: "Thu Dec 10 09:30:00 2026"),
         ])
+}
+
+@Test func startTimesReadAsLocalDates() {
+    let date = SystemMath.startDate("Fri Dec 4 19:18:57 2026")
+    let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date ?? .distantPast)
+    #expect(parts.year == 2026 && parts.month == 12 && parts.day == 4 && parts.hour == 19 && parts.minute == 18)
+    #expect(SystemMath.startDate("not a date") == nil)
 }
 
 @Test func topProcessesAreTheTenBusiestOrLargest() {

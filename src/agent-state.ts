@@ -30,6 +30,10 @@ export interface AgentStateJson {
   readonly reviewRequested: number;
   /** What the agent is reviewing now; null from a caller that did not read it. */
   readonly agentReview: ReviewActivityJson | null;
+  /** The Agent Fixes that run now, oldest first. */
+  readonly runningFixes: readonly RunningFixJson[];
+  /** The MRs the agent reviewed last, newest first. */
+  readonly recentReviews: readonly RecentReviewJson[];
   /** Null when Teams is disabled. */
   readonly teams: {
     readonly counts: Readonly<Record<OutboxStatus, number>>;
@@ -39,12 +43,33 @@ export interface AgentStateJson {
   } | null;
 }
 
+/** An Agent Fix in progress. */
+export interface RunningFixJson {
+  readonly id: number;
+  readonly mrKey: string;
+  /** Null until the run has read the MR. */
+  readonly mrTitle: string | null;
+}
+
+/** A finished Agent Review. */
+export interface RecentReviewJson {
+  readonly id: number;
+  readonly mrKey: string;
+  readonly mrTitle: string | null;
+  /** True once its comments are on the MR; false while they wait for the Owner. */
+  readonly posted: boolean;
+  /** Epoch milliseconds. */
+  readonly at: number;
+}
+
 export interface AgentStateInput {
   readonly paused: boolean;
   readonly baselineDone: boolean;
   readonly trackedAuthored: number;
   readonly reviewRequested: number;
   readonly agentReview?: ReviewActivityJson;
+  readonly runningFixes?: readonly RunningFixJson[];
+  readonly recentReviews?: readonly RecentReviewJson[];
   /** Undefined when Teams is disabled. */
   readonly rows: readonly OutboxRow[] | undefined;
 }
@@ -103,6 +128,8 @@ export function buildAgentState(input: AgentStateInput): AgentStateJson {
     trackedAuthored: input.trackedAuthored,
     reviewRequested: input.reviewRequested,
     agentReview: input.agentReview ?? null,
+    runningFixes: input.runningFixes ?? [],
+    recentReviews: input.recentReviews ?? [],
     teams,
   };
 }

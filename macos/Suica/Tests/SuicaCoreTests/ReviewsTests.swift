@@ -512,14 +512,29 @@ private func review(
 
 // MARK: - Agent Review
 
-private func withAgent(_ status: String?) -> ReviewListDocument {
+private func withAgent(_ status: String?, retryAt: Int? = nil) -> ReviewListDocument {
     ReviewListDocument(
         version: 1, me: Person(username: "me", name: "Me"),
         mergeRequests: [
             ReviewSummary(
                 key: "g/p!1", title: "T", url: "https://x/1", draft: false, author: Person(username: "a", name: "A"),
-                reviewers: [], agentReview: status.map { AgentReviewInfo(id: 9, status: $0) })
+                reviewers: [], agentReview: status.map { AgentReviewInfo(id: 9, status: $0, retryAt: retryAt) })
         ])
+}
+
+/// It can wait for hours, for example overnight without a network.
+@MainActor @Test func aReviewThatWaitsToTryAgainDoesNotKeepThePageRefreshing() async {
+    let later = Int(Date.now.timeIntervalSince1970 * 1000) + 600_000
+    let model = ReviewsModel(
+        client: FakeReviewsClient(lists: [
+            .success(withAgent("queued", retryAt: later)), .success(withAgent("queued", retryAt: 1)),
+        ]))
+    await model.refresh()
+    #expect(!model.hasActiveAgentReview && model.refreshSeconds == 30)
+    #expect(model.agentReview(for: "g/p!1")?.isActive == true)
+    // Its time has come: it starts any moment.
+    await model.refresh()
+    #expect(model.hasActiveAgentReview && model.agentReview(for: "g/p!1")?.retryDate == nil)
 }
 
 @MainActor @Test func queueingAReviewCallsTheAgentSaysWhatHappenedAndReadsTheListAgain() async {
@@ -588,6 +603,8 @@ private func withAgent(_ status: String?) -> ReviewListDocument {
     #expect(AgentReviewInfo(id: 1, status: "posted").canRequeue)
     #expect(!AgentReviewInfo(id: 1, status: "ready").canRequeue)
     #expect(Copy.agentReviewBadge("discarded") == nil)
+    #expect(Copy.agentReviewStatus("queued", retryTime: "14:05") == "Waiting: tries again at 14:05")
+    #expect(Copy.agentReviewBadge("queued", retryTime: "14:05") == "Agent review tries again at 14:05")
 }
 
 @Test func theRunningLineNamesTheCliTheModelAndHowLongItRuns() {
