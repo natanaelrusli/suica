@@ -1403,6 +1403,43 @@ public enum Copy {
     }
     public static func uptime(_ seconds: TimeInterval) -> String { "Up \(duration(Int(seconds / 60)))" }
 
+    // MARK: Physical ports
+
+    public static let physicalPorts = "Physical ports"
+    public static let physicalPortsHint = "Speeds are what each device connected at, not the traffic right now."
+    public static let noPhysicalPorts = "This Mac does not describe its ports."
+    public static let otherUSBDevices = "Other USB devices"
+    public static let portEmpty = "Empty"
+    public static let portConnected = "Connected"
+    public static let unnamedDevice = "Unnamed device"
+    public static func portName(_ port: MacPort) -> String { port.kind.hasPrefix("USB") ? "\(port.kind) \(port.number)" : port.kind }
+    public static func linkSpeed(_ megabits: Double) -> String {
+        megabits < 1_000 ? "\(megabits.formatted()) Mb/s" : "\((megabits / 1_000).formatted()) Gb/s"
+    }
+    public static func upTo(_ megabits: Double) -> String { "up to \(linkSpeed(megabits))" }
+    public static func portLink(_ link: PortLink) -> String {
+        switch link {
+        case .usb(let megabits): ["USB", megabits.map(linkSpeed)].compactMap(\.self).joined(separator: " ")
+        case .thunderbolt(let megabits): ["Thunderbolt", megabits.map(linkSpeed)].compactMap(\.self).joined(separator: " ")
+        case .display(let rate, let lanes, let mode):
+            [
+                mode.map { "\($0.width) × \($0.height)" + ($0.hertz > 0 ? " at \(Int($0.hertz.rounded())) Hz" : "") },
+                rate.map { "DisplayPort \($0)" + (lanes.map { " × \($0) \($0 == 1 ? "lane" : "lanes")" } ?? "") },
+            ].compactMap(\.self).joined(separator: " · ")
+        case .card(let speedClass): speedClass ?? "Memory card"
+        }
+    }
+    public static func portPower(_ power: PortPower) -> String {
+        let volts = (Double(power.millivolts) / 1_000).formatted()
+        let amps = (Double(power.milliamps) / 1_000).formatted()
+        return "Charging this Mac: up to \(power.milliwatts / 1_000) W (\(volts) V × \(amps) A)"
+    }
+    public static func portCable(_ cable: PortCable) -> String {
+        "Cable rated for "
+            + [cable.megabits.map(linkSpeed), cable.watts.map { "\($0) W" }].compactMap(\.self).joined(separator: " and ")
+    }
+    public static let cableSlower = "slower than this port"
+
     // MARK: Logs
 
     public static let logs = "Logs"

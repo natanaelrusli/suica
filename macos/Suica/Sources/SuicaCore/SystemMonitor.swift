@@ -433,6 +433,7 @@ public final class SystemModel {
 
     public private(set) var latest: SystemReadout?
     public private(set) var health: HardwareHealth?
+    public private(set) var ports: PortsReadout?
     /// Nil until there are two samples to compare.
     public private(set) var cpuUsage: Double?
     public private(set) var downloadRate: Double?
@@ -462,6 +463,16 @@ public final class SystemModel {
     public func loadHealth() async {
         let next = await readHealth()
         health = next.keeping(health)
+    }
+
+    /// Reads the ports until cancelled, so the page follows what is plugged in and out.
+    public func runPortLoop(every interval: Duration) async {
+        while !Task.isCancelled {
+            let next = await SystemReader.readPorts()
+            // Written only when it changed: every write lays the page out again.
+            if ports != next { ports = next }
+            do { try await Task.sleep(for: interval) } catch { return }
+        }
     }
 
     /// Signals `process` (SIGTERM, or SIGKILL when `force`), then samples again so the page shows the result.
