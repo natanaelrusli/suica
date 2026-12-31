@@ -332,6 +332,7 @@ struct SuicaApp: App {
     @State private var updates: UpdatesModel
     @State private var ideas: IdeasModel
     @State private var meetings: MeetingsModel
+    @State private var clipboard: ClipboardModel
     @State private var plans: PlansModel
     @State private var documents: DocumentsModel
     @State private var appearance: AppearanceSettings
@@ -454,9 +455,14 @@ struct SuicaApp: App {
         let attention = AttentionModel(client: attentionClient)
         _attention = State(initialValue: attention)
         Task { @MainActor in await attention.runRefreshLoop(every: attentionInterval) }
+        let clipboard = ClipboardModel()
+        _clipboard = State(initialValue: clipboard)
+        Task { @MainActor in await clipboard.run() }
         let notch = NotchState()
         _notch = State(initialValue: notch)
         Task { @MainActor in
+            ClotheslineController.shared = ClotheslineController(
+                model: clipboard, settings: appearance, navigator: navigator)
             NotchController.shared = NotchController(
                 state: notch, model: model, attention: attention, settings: appearance, navigator: navigator,
                 reviews: reviewsModel, meetings: meetingsModel, office: OfficeModel(client: officeClient))
@@ -482,7 +488,7 @@ struct SuicaApp: App {
         Window(Copy.appName, id: "main") {
             MainWindow(
                 window: window, editor: editor, reviews: reviews, fixes: fixes, templates: templates,
-                office: office, lessons: lessons, ideas: ideas, meetings: meetings, plans: plans, documents: documents, updates: updatesOffered,
+                office: office, lessons: lessons, ideas: ideas, meetings: meetings, clipboard: clipboard, plans: plans, documents: documents, updates: updatesOffered,
                 onboarding: onboarding, settings: appearance, navigator: navigator
             )
             .modifier(Celebrations(model: model, reviews: reviews, settings: appearance, counter: celebrations))

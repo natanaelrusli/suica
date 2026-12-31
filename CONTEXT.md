@@ -148,6 +148,12 @@ _Avoid_: Seat, slot
 The name of a Session as its Coding Agent knows it (Claude Code's session name) or, failing that, the first line of its first prompt.
 _Avoid_: Session name, label
 
+**Clip**:
+One thing that was copied, kept only in the app's memory: until it is deleted, pushed out by newer ones or Suica quits.
+
+**Clothesline** (*jemuran*):
+The line the latest Clips hang on, shown on each copy, with ⌃⌘V and on the Clipboard page.
+
 **Physical port**:
 A socket of the Mac, such as USB-C 2 or HDMI. Not a network port, which **Ports & Worktrees** lists.
 
