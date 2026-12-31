@@ -1403,6 +1403,78 @@ public enum Copy {
     }
     public static func uptime(_ seconds: TimeInterval) -> String { "Up \(duration(Int(seconds / 60)))" }
 
+    // MARK: Physical ports
+
+    public static let physicalPorts = "Physical ports"
+    public static let physicalPortsHint = "Speeds are what each device connected at, not the traffic right now."
+    public static let noPhysicalPorts = "This Mac does not describe its ports."
+    public static let otherUSBDevices = "Other USB devices"
+    public static let portEmpty = "Empty"
+    public static let portConnected = "Connected"
+    public static let unnamedDevice = "Unnamed device"
+    public static func portName(_ port: MacPort) -> String { port.kind.hasPrefix("USB") ? "\(port.kind) \(port.number)" : port.kind }
+    public static func linkSpeed(_ megabits: Double) -> String {
+        megabits < 1_000 ? "\(megabits.formatted()) Mb/s" : "\((megabits / 1_000).formatted()) Gb/s"
+    }
+    public static func upTo(_ megabits: Double) -> String { "up to \(linkSpeed(megabits))" }
+    public static func portLink(_ link: PortLink) -> String {
+        switch link {
+        case .usb(let megabits): ["USB", megabits.map(linkSpeed)].compactMap(\.self).joined(separator: " ")
+        case .thunderbolt(let megabits): ["Thunderbolt", megabits.map(linkSpeed)].compactMap(\.self).joined(separator: " ")
+        case .display(let rate, let lanes, let mode):
+            [
+                mode.map { "\($0.width) × \($0.height)" + ($0.hertz > 0 ? " at \(Int($0.hertz.rounded())) Hz" : "") },
+                rate.map { "DisplayPort \($0)" + (lanes.map { " × \($0) \($0 == 1 ? "lane" : "lanes")" } ?? "") },
+            ].compactMap(\.self).joined(separator: " · ")
+        case .card(let speedClass): speedClass ?? "Memory card"
+        }
+    }
+    public static func portPower(_ power: PortPower) -> String {
+        let volts = (Double(power.millivolts) / 1_000).formatted()
+        let amps = (Double(power.milliamps) / 1_000).formatted()
+        return "Charging this Mac: up to \(power.milliwatts / 1_000) W (\(volts) V × \(amps) A)"
+    }
+    public static func portCable(_ cable: PortCable) -> String {
+        "Cable rated for "
+            + [cable.megabits.map(linkSpeed), cable.watts.map { "\($0) W" }].compactMap(\.self).joined(separator: " and ")
+    }
+    public static let cableSlower = "slower than this port"
+
+    // MARK: Clipboard
+
+    public static let clipboard = "Clipboard"
+    public static let clipboardOn = "Keep what I copy"
+    public static let clipboardShowsCopies = "Show the clothesline when I copy"
+    public static let clipboardPrivacy =
+        "The last \(ClipboardModel.maxClips) copies, in memory only: quitting Suica forgets them. Copies that password apps mark as secret are left out; a secret copied from anywhere else is not. The clothesline on each copy may be seen in a shared screen."
+    public static let clipboardNeedsPermission =
+        "macOS does not let Suica read what you copy. Allow it for Suica in System Settings → Privacy & Security → Paste from Other Apps."
+    public static let openPrivacySettings = "Open System Settings"
+    public static let clipboardEmpty = "Nothing on the line yet"
+    public static let clipboardEmptyHint = "Copy something in any app and it is hung up here."
+    public static let clipboardOff = "Suica does not keep what you copy now."
+    public static let clipboardNoMatch = "No copy matches"
+    public static let searchClipboard = "Search copies"
+    public static let clipboardClear = "Clear all"
+    public static let clipboardList = "Show list"
+    public static let clipboardKeys = "← → to choose, Return to copy, Esc to close"
+    public static let clipboardPick = "Click or press Return to copy, then paste with ⌘V."
+    public static func clipboardShortcut(_ keys: String) -> String { "\(keys) opens the clothesline from any app." }
+    public static let clipImage = "Image"
+    public static let openLink = "Open link"
+    public static let clipDelete = "Take off the line"
+    public static let selectClip = "Select a copy to see all of it"
+    public static func clipTitle(_ clip: Clip) -> String {
+        switch clip.content {
+        // The start is enough, and a long text is slow to clean.
+        case .text(let text, _): DisplayText.clean(String(text.prefix(600)), max: 300)
+        case .image: clip.pixels.map { "\(clipImage) \(Int($0.width)) × \(Int($0.height))" } ?? clipImage
+        case .files(let urls):
+            (clip.isMissing ? "Moved or deleted: " : "") + (urls.count == 1 ? "" : "\(urls.count) files: ")
+                + DisplayText.clean(urls.prefix(5).map(\.lastPathComponent).joined(separator: ", ") + (urls.count > 5 ? ", …" : ""), max: 300)
+        }
+    }
+
     // MARK: Logs
 
     public static let logs = "Logs"

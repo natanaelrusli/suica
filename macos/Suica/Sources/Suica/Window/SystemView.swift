@@ -3,7 +3,7 @@ import SuicaCore
 import SwiftUI
 
 /// The health of the SSD and battery, then how hard this Mac is working: CPU, memory, disk, network,
-/// battery and heat, and the processes using the most. It samples every two seconds while it is on screen and keeps nothing after.
+/// battery and heat, what is on each port, and the processes using the most. It samples every two seconds while it is on screen and keeps nothing after.
 struct SystemView: View {
     @State private var model = SystemModel()
     @State private var wide = false
@@ -23,6 +23,7 @@ struct SystemView: View {
             VStack(alignment: .leading, spacing: metrics.gap) {
                 if let readout = model.latest {
                     cards(readout)
+                    if let ports = model.ports { PortsCard(readout: ports) }
                     processesCard
                 } else {
                     ProgressView(Copy.loading)
@@ -42,6 +43,10 @@ struct SystemView: View {
         .task(id: windowVisible) {
             guard windowVisible else { return }
             await model.loadHealth()
+        }
+        .task(id: windowVisible) {
+            guard windowVisible else { return }
+            await model.runPortLoop(every: .seconds(2))
         }
         .confirmationDialog(
             candidate.map { Copy.quitTitle($0.displayName) } ?? "", isPresented: $confirmingQuit,

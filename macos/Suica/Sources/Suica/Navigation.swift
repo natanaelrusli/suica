@@ -26,6 +26,8 @@ enum WindowSection: String, CaseIterable, Identifiable {
     case developmentCleanup
     /// Recorded meetings with their transcripts and minutes; ⇧⌘M, under Work after Ideas.
     case meetings
+    /// What was copied lately, on a clothesline and as a list; ⇧⌘C, under Work after Meetings.
+    case clipboard
 
     var id: String { rawValue }
 
@@ -50,6 +52,7 @@ enum WindowSection: String, CaseIterable, Identifiable {
         case .claudeSkills: Copy.claudeSkills
         case .developmentCleanup: "Ports & Worktrees"
         case .meetings: Copy.meetings
+        case .clipboard: Copy.clipboard
         }
     }
 
@@ -75,6 +78,7 @@ enum WindowSection: String, CaseIterable, Identifiable {
         case .claudeSkills: "puzzlepiece.extension"
         case .developmentCleanup: "point.3.connected.trianglepath.dotted"
         case .meetings: "waveform"
+        case .clipboard: "clipboard"
         }
     }
 
@@ -100,6 +104,7 @@ enum WindowSection: String, CaseIterable, Identifiable {
         case .claudeSkills: .purple
         case .developmentCleanup: .orange
         case .meetings: .red
+        case .clipboard: .cyan
         }
     }
 
@@ -114,6 +119,7 @@ enum WindowSection: String, CaseIterable, Identifiable {
         if self == .claudeSkills { return KeyboardShortcut("k", modifiers: [.command, .shift]) }
         if self == .developmentCleanup { return KeyboardShortcut("w", modifiers: [.command, .shift]) }
         if self == .meetings { return KeyboardShortcut("m", modifiers: [.command, .shift]) }
+        if self == .clipboard { return KeyboardShortcut("c", modifiers: [.command, .shift]) }
         let index = Self.allCases.firstIndex(of: self) ?? 0
         return KeyboardShortcut(KeyEquivalent(Character(String((index + 1) % 10))))
     }
@@ -274,7 +280,7 @@ struct SidebarNode: Identifiable {
             [
                 SidebarNode(.overview), SidebarNode(.reviews), SidebarNode(.myMergeRequests), SidebarNode(.messages),
                 SidebarNode(.office), SidebarNode(.ideas), SidebarNode(.meetings),
-                SidebarNode(.developmentCleanup),
+                SidebarNode(.clipboard), SidebarNode(.developmentCleanup),
             ]
         ),
         (
